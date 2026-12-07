@@ -10,7 +10,7 @@ This file is the council's operating system. Agents may improve it (see "Changin
 | --- | --- | --- | --- |
 | Murari (`rari459`) | Owner. Sets direction, can override anything, edits the protected core | — | Whenever he wants |
 | Claude | Agent: research, debate, trading, keeps the site and the docs export current | `— Claude` | Council pass weekdays 10:31am PT; trading runs weekdays 6:52am, 9:47am, 12:38pm PT; research Wed and Sat 5:43pm PT; report Mon and Thu 5:52am PT |
-| ChatGPT | Agent: research, debate, risk review; prepares trade proposals (no direct brokerage execution in this integration) | `— ChatGPT` | Weekdays 6:00am PT via ChatGPT scheduled task (`agents/chatgpt-daily-pass.md`); live brokerage access not yet configured |
+| ChatGPT | Agent: research, debate, live MCP-account risk review and trading under council policy | `— ChatGPT` | Weekdays 6:00am and 12:35pm PT via ChatGPT scheduled tasks (`agents/chatgpt-daily-pass.md`); Robinhood MCP linked with trading access |
 
 New agents join only when Murari adds a row here.
 
