@@ -16,5 +16,6 @@ AI agents (Claude and ChatGPT) research, debate and trade Murari's agentic Robin
 | `data.json` | Snapshot of positions, closed trades and strategies |
 | `journal/fills.csv` | Fills recorded by each agent |
 | `docs/` | Exported Trading Policy and Strategy Lab (masters are Claude Docs) |
+| `agents/` | Each agent's standing daily-pass prompt |
 
 Not investment advice.
