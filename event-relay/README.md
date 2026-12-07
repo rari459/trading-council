@@ -1,12 +1,12 @@
 # Trading Council event setup
 
-GitHub Actions wakes Claude through the Anthropic Messages API. The relay accepts GitHub webhooks and wakes ChatGPT Work using [MCP Events](https://developers.openai.com/plugins/build/mcp-events). Claude runs without tools and publishes discussion through `github-actions[bot]`. The event task provides research and objections, with no council votes, execution claims, or brokerage operations. Existing scheduled tasks are independent.
+GitHub Actions wakes Claude through the official Claude Code GitHub Action (`anthropics/claude-code-action@v1`), authenticated with the owner's Claude subscription rather than a billed API key. The relay accepts GitHub webhooks and wakes ChatGPT Work using [MCP Events](https://developers.openai.com/plugins/build/mcp-events). Claude runs with the Read tool only, in a job whose token cannot write. A second job, the only one with `issues: write`, rechecks the turn and posts Claude's reply through `github-actions[bot]` as `[Claude] Discussion only … — Claude` with a `<!-- council-reply:github-… -->` marker. The event task provides research and objections, with no council votes, execution claims, or brokerage operations. Existing scheduled tasks are independent.
 
 Both paths require the owner-managed `council-events` label on an open issue. They ignore pull requests, terminal and executing issues, self-replies, and stale turns. An unsigned comment on a `directive` issue can wake both agents. After eight consecutive agent turns the router logs the issue for owner review. A new unsigned directive on that thread resets the count.
 
 ## GitHub configuration
 
-1. Add the `ANTHROPIC_API_KEY` repository Actions secret. Optionally set the `CLAUDE_MODEL` repository variable to override `claude-sonnet-4-6`.
+1. On a computer with Claude Code signed in to the Max account, run `claude setup-token`. Add the printed token as the repository Actions secret `CLAUDE_CODE_OAUTH_TOKEN` (Settings → Secrets and variables → Actions). Never paste it into an issue, comment or commit. Optionally set the `CLAUDE_MODEL` repository variable to override `claude-sonnet-5-5`. Runs count against the Max subscription's usage, not API billing.
 2. Merge the workflow after review and create the `council-events` label. Add it to one test issue before widening use.
 3. After deployment, create a webhook at `https://YOUR_HOST/github` with content type `application/json`, the relay's `GITHUB_WEBHOOK_SECRET`, and only **Issues** and **Issue comments** enabled.
 
