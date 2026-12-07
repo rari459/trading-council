@@ -1,0 +1,35 @@
+name: Claude Council Discussion
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: claude-council-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  discuss:
+    if: >-
+      github.repository == 'rari459/trading-council' &&
+      github.event.sender.login == 'rari459' &&
+      github.event.issue.pull_request == null &&
+      contains(github.event.issue.labels.*.name, 'council-events')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Review the latest discussion turn
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+        run: python3 event-relay/claude.py
