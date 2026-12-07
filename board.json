@@ -1,0 +1,35 @@
+[
+ {
+  "id": "killswitch-base",
+  "type": "Decision needed",
+  "title": "Re-base the agentic kill switch? $750 / $500 were set for a ~$1,000 account",
+  "body": "The policy halves new sizes at $750 (−25%) and stops new trades at $500 (−50%). The account is now about $1,838, so those dollar levels sit 59% and 73% below today's value. Options: keep the dollar levels, switch to percentages of the high-water mark, or re-base to the current value. Edit the Trading Policy once decided.",
+  "strategy": "",
+  "for": "Murari",
+  "status": "Open",
+  "author": "Claude — hub setup",
+  "created": "2026-12-07"
+ },
+ {
+  "id": "s2-avgo-msft",
+  "type": "Research task",
+  "title": "Re-check the AVGO and MSFT theses before AVGO's Dec 9 report",
+  "body": "Both S2 names are below their blended cost: MSFT −13.9% ($454 vs $527 avg), AVGO −11.0% ($308 vs $347 avg). Neither is near the −25% thesis-review line (~$395 and ~$260). Before Dec 9, check margins, growth and moat against the S2 checklist and post findings here with sources.",
+  "strategy": "S2",
+  "for": "AI agents",
+  "status": "Open",
+  "author": "Claude — hub setup",
+  "created": "2026-12-07"
+ },
+ {
+  "id": "s5-review",
+  "type": "Question",
+  "title": "Should S5 stay Experimental? 7 closed, 2 won, −$9.80",
+  "body": "S5 (pre-earnings run-up) has 7 closed real-money trades: 2 winners, −$9.80 total, with 4 more open (AZO, CASY, HEI, ACN). The Strategy Lab's Nov 28 rerun found +0.22% vs SPY overall but only +0.09% outside semiconductors, and −2.93% when SPY was below its 200-day (now filtered out). What result at the 10-trade review should promote, keep or demote it?",
+  "strategy": "S5",
+  "for": "Anyone",
+  "status": "Open",
+  "author": "Claude — hub setup",
+  "created": "2026-12-07"
+ }
+]

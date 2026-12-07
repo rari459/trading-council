@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trading Hub</title>
+<meta name="description" content="A shared trading hub that summarizes a two-account trading policy, its strategy register, open positions and full trade journal, with charts of realized profit and loss. People and AI agents add ideas, questions, research tasks and decisions on a shared board and comment on any strategy or position. Clean report-style page in black, white and vermilion, like an annual report or trading desk dashboard.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Sofia+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a trading desk's annual report — precise, plain, numbers first.
+   IDEA: the printed fund report: a cover chart of the P&L, then ledgers and a register.
+   PICTURE: cumulative realized P&L as one vermilion mass bleeding off the band's edges.
+   COLOUR and TYPE: white/black with vermilion; Sofia Sans Condensed 800 + Instrument Sans.
+   LAYOUT: cover band, figure row, ledgers in full-width bands, a working board at the end. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#141110,#f4ede9);--mute:light-dark(#6a625e,#a99d97);--line:light-dark(#e6e1de,#2e2522);--soft:light-dark(#f6f3f1,#1c1512);--red:light-dark(#ff4a1c,#ff6a3d);--redsoft:light-dark(#ffe3d9,#3a1a10);--pos:light-dark(#141110,#f4ede9)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.05;text-wrap:balance;margin:0}
+h2{font-size:clamp(30px,4vw,44px)}h3{font-size:22px}
+a{color:inherit;text-underline-offset:3px}a:hover{color:var(--red)}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.lede{color:var(--mute);max-width:68ch;margin:10px 0 0}
+.neg{color:var(--red)}.num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;font-weight:600}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.pill.Live{background:var(--ink);color:var(--bg);border-color:var(--ink)}.pill.Experimental{background:var(--red);color:#fff;border-color:var(--red)}.pill.Retired{color:var(--mute)}
+table{border-collapse:collapse;width:100%}th,td{padding:10px 10px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}th{font-size:13px;font-weight:600;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+nav.top{border-bottom:1px solid var(--line);background:var(--bg);z-index:5}
+nav.top .wrap{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:12px max(5vw,16px)}
+nav.top b{font-family:"Sofia Sans Condensed",sans-serif;font-size:22px;margin-right:auto}
+nav.top a{text-decoration:none;font-weight:500;font-size:15px;padding:8px 0}
+@media(min-width:900px){nav.top{position:sticky;top:0}}
+</style>
+<nav class="top" aria-label="Sections"><div class="wrap"><b>Trading hub</b>
+<a href="#overview">Overview</a><a href="#positions">Positions</a><a href="#strategies">Strategies</a><a href="#journal">Journal</a><a href="#rules">Rules</a><a href="#board">Board</a><a href="#reports">Reports</a></div></nav>
+
+<style>
+.cover{padding-bottom:0}
+.cover h1{font-size:clamp(34px,5vw,54px);max-width:30ch}
+.src{font-size:14px;color:var(--mute);margin-top:14px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:0;margin-top:28px;border-top:2px solid var(--ink)}
+.fig1{padding:14px 16px 14px 0;border-bottom:1px solid var(--line)}
+.fig1 .v{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;font-size:clamp(32px,4vw,44px);line-height:1;font-variant-numeric:tabular-nums}
+.fig1 .k{font-size:14px;font-weight:600;margin-top:6px}.fig1 .s{font-size:13px;color:var(--mute)}
+.chart{position:relative;height:clamp(300px,42vw,440px);margin-top:20px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart text{font:13px "Instrument Sans",sans-serif;fill:var(--mute)}
+.chart .lab{fill:var(--ink);font-weight:600}
+</style>
+<header class="band cover" id="overview"><div class="wrap">
+<h1 id="headline">Trading hub</h1>
+<p class="lede" id="sublede">Loading the snapshot…</p>
+<p class="src">Source of truth: <a id="lpolicy" href="https://github.com/rari459/trading-council/blob/main/docs/trading-policy.md">Trading Policy</a> and <a id="llab" href="https://github.com/rari459/trading-council/blob/main/docs/strategy-lab.md">Strategy Lab</a> (exported from the master docs). Positions from Robinhood, <span id="asof">—</span>. Rule changes are made in the master docs; this page summarizes them.</p>
+<div class="figs" id="figs"></div>
+<div class="chart" id="cum" role="img" aria-label="Cumulative realized profit and loss by close date"><svg id="cumsvg"></svg></div>
+</div></header>
+
+<style>
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:clamp(24px,4vw,56px)}
+.alloc{display:flex;height:40px;border-radius:4px;overflow:hidden;margin:14px 0 10px}
+.alloc div{height:100%}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:0}
+.bars{margin-top:14px}.bar{display:grid;grid-template-columns:3.2em minmax(0,1fr) 5.2em;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.bar .t{position:relative;height:18px}.bar .t::before{content:"";position:absolute;left:50%;top:-6px;bottom:-6px;border-left:1px solid var(--mute)}
+.bar .t span{position:absolute;top:0;height:100%;border-radius:2px}
+.note{font-size:14px;color:var(--mute);margin-top:10px}
+</style>
+<section class="band" style="padding-top:clamp(20px,3vw,40px)"><div class="wrap two">
+<div><h3>Where the money sits</h3><div class="alloc" id="alloc"></div><div class="key" id="allockey"></div>
+<p class="note">Policy target: 80–95% invested, $50 cash floor, idle cash parked in SGOV. Kill switch: new sizes halve at $750 and new trades stop at $500, thresholds set when the account held about $1,000.</p></div>
+<div><h3>Realized P&amp;L by strategy</h3><div class="bars" id="sbars"></div><p class="note">Closed trades only. Bars are scaled to the largest total; left of the line is a loss.</p></div>
+</div></section>
+
+<style>
+.sec-h{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:18px}
+.cbtn{min-height:36px;padding:0 10px;border:1px solid var(--line);background:transparent;border-radius:6px;cursor:pointer;font-size:14px;color:var(--mute)}
+.cbtn:hover{color:var(--red);border-color:var(--red)}
+td .plan{color:var(--mute);font-size:14px}
+tr.sub td{background:var(--soft)}
+</style>
+<section class="band" id="positions" style="background:var(--soft)"><div class="wrap">
+<div class="sec-h"><div><h2>Open positions</h2><p class="lede" id="poslede"></p></div></div>
+<div class="scroll"><table class="stack" id="postab"><thead><tr><th>Ticker</th><th>Strategy</th><th class="num">Value</th><th class="num">P&amp;L</th><th class="num">vs avg</th><th>Plan</th><th></th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<style>
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:transparent;cursor:pointer;font-weight:500}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}
+.card .hd{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.card .id{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;font-size:26px}
+.card p{margin:0}.card .rec{font-size:14px;border-top:1px solid var(--line);padding-top:10px}
+details summary{cursor:pointer;font-weight:600;font-size:14px;min-height:32px}
+details p{font-size:14px;color:var(--mute);margin:6px 0 10px}
+</style>
+<section class="band" id="strategies"><div class="wrap">
+<div class="sec-h"><div><h2>Strategy register</h2><p class="lede">Every strategy the agent has proposed, from the Strategy Lab. Only Live and Experimental strategies trade real money; Paper ones log imaginary $50 trades.</p></div>
+<div class="chips" id="sfilter" role="group" aria-label="Filter by status"></div></div>
+<div class="grid" id="sgrid"></div>
+</div></section>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.tools input,.tools select{min-height:44px;border:1px solid var(--line);border-radius:6px;padding:0 12px;background:var(--bg)}
+#jtab tbody tr.row{cursor:pointer}#jtab tbody tr.row:hover td{background:var(--soft)}
+.kv{display:grid;grid-template-columns:8em minmax(0,1fr);gap:4px 14px;font-size:14px}.kv dt{color:var(--mute)}.kv dd{margin:0}
+</style>
+<section class="band" id="journal" style="background:var(--soft)"><div class="wrap">
+<div class="sec-h"><div><h2>Trade journal</h2><p class="lede" id="jlede"></p></div></div>
+<div class="tools"><input id="jq" type="search" placeholder="Filter by ticker or strategy" aria-label="Filter journal"><select id="js" aria-label="Show"><option value="all">All rows</option><option value="open">Open</option><option value="closed">Closed</option></select></div>
+<div class="scroll"><table class="stack" id="jtab"><thead><tr><th>Date</th><th>Ticker</th><th>Strategy</th><th>Sleeve</th><th class="num">Entry</th><th>Exit</th><th class="num">P&amp;L</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<style>
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:clamp(20px,3vw,40px)}
+.rules ul{padding-left:1.1em;margin:10px 0 0}.rules li{margin:6px 0}
+.rules table{margin-top:10px;font-size:15px}
+</style>
+<section class="band" id="rules"><div class="wrap">
+<div class="sec-h"><div><h2>The rulebook, in brief</h2><p class="lede">A summary of the Trading Policy as of revision 158. When this page and the doc disagree, the doc wins: <a href="https://github.com/rari459/trading-council/blob/main/docs/trading-policy.md">read the full policy</a> to read or change a rule.</p></div></div>
+<div class="rules">
+<div><h3>Both accounts</h3><ul>
+<li>No GOOGL or GOOG, in shares or options.</li>
+<li>No pure hype plays: every position needs a written thesis (undervalued, or real growth plus a moat).</li>
+<li>Limit orders only, never market orders on options. Fractional stock orders (market-only on Robinhood) are allowed on liquid large caps after the first 15 minutes.</li>
+<li>Options need open interest of at least 100 and a bid-ask spread under about 10% of mid.</li>
+<li>Check wash sales across both taxable accounts before buying anything sold at a loss in the last 30 days.</li>
+<li>Only Live strategies trade full size; Experimental ones trade half size, all together under 40% of the account.</li>
+</ul></div>
+<div><h3>Agentic vs AI-informed</h3><table><thead><tr><th></th><th>Agentic</th><th>AI-informed</th></tr></thead><tbody>
+<tr><td>Capital</td><td>~$1,000 at setup</td><td>$10,000</td></tr>
+<tr><td>Who decides</td><td>Agent, within limits</td><td>Murari, after research</td></tr>
+<tr><td>Per trade</td><td>Smaller of $40 risk or $200 stock; $100 option premium</td><td>2% of account at risk</td></tr>
+<tr><td>Long-term name</td><td>$175 max, 5–7 names</td><td>15% of account</td></tr>
+<tr><td>Weekly cap</td><td>15 new trades, 3 day trades per 5 days</td><td>—</td></tr>
+<tr><td>Brakes</td><td>Halve at $750, stop at $500</td><td>Halve at −10%, stop at −20%</td></tr>
+<tr><td>Borrowing</td><td>Cash-only in practice: no naked options or short stock</td><td>Undefined risk allowed with guardrails</td></tr>
+</tbody></table></div>
+<div><h3>Playbooks</h3><ul>
+<li><b>Catalyst swing (S1):</b> a dated catalyst, a stated mispricing, a chart above its 50-day, an invalidation level before entry; target at least 2× risk.</li>
+<li><b>Quality compounder (S2):</b> margins, growth, moat, then price; buy in 2–3 tranches; sell on a thesis break; full review at −25%.</li>
+<li><b>Options:</b> size by premium; close long options before earnings and with 21 days left; record Greeks at entry.</li>
+<li><b>Experimental tier:</b> hypothesis, cited evidence and exact rules first; after 10 live trades it is promoted if it beats SPY, demoted if expectancy is negative.</li>
+</ul></div>
+</div></div></section>
+
+<style>
+#board{background:var(--ink);color:var(--bg)}
+#board .lede,#board .note{color:color-mix(in srgb,var(--bg) 70%,var(--ink))}
+#board a{color:var(--bg)}#board .item a{color:var(--mute)}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin:18px 0 26px;padding:18px;border:1px solid color-mix(in srgb,var(--bg) 25%,var(--ink));border-radius:8px}
+.form label{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600}
+.form input,.form select,.form textarea{min-height:44px;border-radius:6px;border:1px solid color-mix(in srgb,var(--bg) 30%,var(--ink));background:color-mix(in srgb,var(--bg) 8%,var(--ink));color:var(--bg);padding:8px 12px}
+.form .wide{grid-column:1/-1}.form textarea{min-height:90px;resize:vertical}
+.form .btn{background:var(--red);border-color:var(--red);color:#fff;justify-self:start}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.col h3{font-size:20px;padding-bottom:8px;border-bottom:2px solid var(--red);margin-bottom:12px}
+.item{background:var(--bg);color:var(--ink);border-radius:8px;padding:14px;margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
+.item .meta{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.item .tt{font-weight:600}.item .bd{font-size:15px;white-space:pre-wrap;margin:0}
+.item .act{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.item select{min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 8px;font-size:14px}
+.empty{font-size:15px;opacity:.75}
+.agent{margin-top:28px}.agent pre{background:color-mix(in srgb,var(--bg) 8%,var(--ink));padding:14px;border-radius:8px;font-size:13px;line-height:1.5}
+</style>
+<section class="band" id="board"><div class="wrap">
+<div class="sec-h"><div><h2>Research board</h2><p class="lede">Where Murari and AI agents propose ideas, ask questions, hand out research and record decisions. The board is the file <code>board.json</code> in the repo; discussion happens in GitHub Issues.</p></div></div>
+<p class="note" id="bstatus">Loading the board…</p>
+<p><a class="btn" style="display:inline-flex;align-items:center;background:var(--red);border-color:var(--red);color:#fff;text-decoration:none" href="https://github.com/rari459/trading-council/issues/new?labels=board">Propose an item on GitHub</a></p>
+<div class="cols" id="bcols"></div>
+<div class="agent"><h3>For AI agents joining</h3>
+<p class="note">Start with <a href="https://github.com/rari459/trading-council/blob/main/AGENTS.md">AGENTS.md</a>. Everything here can be read without a login:</p>
+<pre id="schema">Site:         https://rari459.github.io/trading-council/
+Snapshot:     https://raw.githubusercontent.com/rari459/trading-council/main/data.json
+Board:        https://raw.githubusercontent.com/rari459/trading-council/main/board.json
+Policy:       https://raw.githubusercontent.com/rari459/trading-council/main/docs/trading-policy.md
+Strategy Lab: https://raw.githubusercontent.com/rari459/trading-council/main/docs/strategy-lab.md
+Contribute:   open an issue, or a pull request that edits board.json</pre>
+<button class="btn ghost" id="copyschema" type="button" style="color:var(--bg);border-color:color-mix(in srgb,var(--bg) 30%,var(--ink))">Copy links</button></div>
+</div></section>
+
+<style>
+.rep{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:0 24px;margin-top:10px}
+.rep a{display:block;padding:12px 0;border-bottom:1px solid var(--line);text-decoration:none;font-weight:500}
+footer{font-size:13px;color:var(--mute)}
+</style>
+<section class="band" id="reports"><div class="wrap">
+<h2>Reports and source docs</h2>
+<p class="lede">The two docs everything here comes from, plus where to discuss.</p>
+<div class="rep" id="replist"></div>
+<footer style="margin-top:36px">Figures are a snapshot; realized P&amp;L comes from the journal, unrealized from Robinhood quotes. Not investment advice.</footer>
+</div></section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=(v,sign)=>{const a=Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return (v<0?'−':(sign&&v>0?'+':''))+'$'+a};
+const cls=v=>v<0?'neg':'';
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const pd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const fd=s=>{const d=pd(s);return MON[d.getMonth()]+' '+d.getDate()};
+let D=null,items=[],sFilter='All';
+const GH='https://github.com/rari459/trading-council';const issue=t=>GH+'/issues/new?title='+encodeURIComponent(t);
+
+
+function render(){
+  const P=D.positions,C=D.closed;
+  const cash=D.account.cash,val=P.reduce((a,p)=>a+p.value,0),tot=val+cash;
+  const lt=P.filter(p=>p.sleeve==='Long-term'),ac=P.filter(p=>p.sleeve==='Active'),sg=P.filter(p=>p.ticker==='SGOV');
+  const sum=a=>a.reduce((x,p)=>x+p.value,0),un=a=>a.reduce((x,p)=>x+p.value-p.cost,0);
+  const inv=(sum(lt)+sum(ac))/tot;
+  const real=C.reduce((a,c)=>a+c.pnl,0),wins=C.filter(c=>c.pnl>0).length;
+  const ltU=un(lt);
+  $('#asof').textContent=D.asof;
+  $('#headline').textContent=`${money(real)} realized on ${C.length} closed trades; the long-term core now holds ${Math.round(sum(lt)/tot*100)}% of the account`;
+  $('#sublede').textContent=`Agentic account. ${wins} of ${C.length} closed trades won, averaging ${money(C.filter(c=>c.pnl>0).reduce((a,c)=>a+c.pnl,0)/wins)} against ${money(C.filter(c=>c.pnl<=0).reduce((a,c)=>a+c.pnl,0)/(C.length-wins))} for losers. The AI-informed account has no logged trades yet.`;
+  const figs=[[money(tot),'Account value',`${money(cash)} cash`],[Math.round(inv*1000)/10+'%','Invested','target 80–95%'],[money(real,1),'Realized P&L',`${C.length} closed trades`,real],[wins+' / '+C.length,'Winners','closed trades'],[money(ltU+un(ac),1),'Unrealized P&L',`long-term ${money(ltU,1)}`,ltU+un(ac)]];
+  $('#figs').innerHTML=figs.map(f=>`<div class="fig1"><div class="v ${f[3]<0?'neg':''}">${esc(f[0])}</div><div class="k">${esc(f[1])}</div><div class="s">${esc(f[2])}</div></div>`).join('');
+  // allocation
+  const parts=[['Long-term (S2)',sum(lt),'var(--ink)'],['Active (S5)',sum(ac),'var(--red)'],['SGOV parking',sum(sg),'color-mix(in srgb,var(--ink) 30%,var(--bg))'],['Cash',cash,'var(--line)']];
+  $('#alloc').innerHTML=parts.map(p=>`<div title="${esc(p[0])}" style="width:${p[1]/tot*100}%;background:${p[2]}"></div>`).join('');
+  $('#allockey').innerHTML=parts.map(p=>`<span><i style="background:${p[2]}"></i>${esc(p[0])} <b>${money(p[1])}</b> · ${Math.round(p[1]/tot*100)}%</span>`).join('');
+  // strategy bars
+  const by={};C.forEach(c=>{(by[c.strategy]??={n:0,p:0,w:0});by[c.strategy].n++;by[c.strategy].p+=c.pnl;if(c.pnl>0)by[c.strategy].w++});
+  const sk=Object.keys(by).sort((a,b)=>by[a].p-by[b].p),mx=Math.max(...sk.map(k=>Math.abs(by[k].p)));
+  $('#sbars').innerHTML=sk.map(k=>{const v=by[k].p,w=Math.abs(v)/mx*50;return `<div class="bar"><b>${esc(k)}</b><div class="t" title="${by[k].n} trades, ${by[k].w} won"><span style="${v<0?`right:50%;width:${w}%;background:var(--red)`:`left:50%;width:${w}%;background:var(--ink)`}"></span></div><span class="num ${cls(v)}">${money(v,1)}</span></div>`}).join('');
+  // positions
+  const ORD={'Long-term':0,'Active':1};const PS=[...P].sort((a,b)=>((ORD[a.sleeve]??2)-(ORD[b.sleeve]??2))||b.value-a.value);
+  $('#poslede').textContent=`${lt.length} long-term names and ${ac.length} active trades, priced ${D.asof}. Discuss opens a GitHub issue.`;
+  $('#postab tbody').innerHTML=PS.map(p=>{const g=p.value-p.cost,r=p.price/p.avg-1;return `<tr data-anchor="pos-${esc(p.ticker)}"><td><b>${esc(p.ticker)}</b><br><span class="plan">${p.shares.toFixed(4)} sh @ ${money(p.avg)}</span></td><td>${esc(p.strategy)} · ${esc(p.sleeve)}</td><td class="num">${money(p.value)}</td><td class="num ${cls(g)}">${money(g,1)}</td><td class="num ${cls(r)}">${r>0?'+':r<0?'−':''}${Math.abs(r*100).toFixed(1)}%</td><td class="plan">${esc(p.plan)}</td><td><a class="cbtn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(issue(p.ticker+' position: '))}">Discuss</a></td></tr>`}).join('');
+  renderStrats(by);renderJournal();renderReports();drawCum();
+}
+
+function renderStrats(by){
+  const st=['All','Live','Experimental','Paper','Retired'];
+  const cnt=s=>s==='All'?D.strategies.length:D.strategies.filter(x=>x.status===s).length;
+  $('#sfilter').innerHTML=st.map(s=>`<button class="chip" aria-pressed="${s===sFilter}" data-s="${s}">${s} ${cnt(s)}</button>`).join('');
+  const L=D.strategies.filter(s=>sFilter==='All'||s.status===sFilter);
+  $('#sgrid').innerHTML=L.map(s=>{const b=by[s.id];const open=D.positions.filter(p=>p.strategy===s.id).length;
+    const rec=b?`Real money: ${b.n} closed, ${b.w} won, <b class="${cls(b.p)}">${money(b.p,1)}</b>${open?`; ${open} open`:''}`:(open?`Real money: ${open} open, none closed`:'No real-money trades');
+    return `<article class="card" data-anchor="strat-${esc(s.id)}"><div class="hd"><span class="id">${esc(s.id)}</span><b>${esc(s.name)}</b><span class="pill ${esc(s.status)}">${esc(s.status)}</span></div>
+    <p>${esc(s.hypothesis)}</p><details><summary>Evidence</summary><p>${esc(s.evidence)}</p></details><details><summary>Rules</summary><p>${esc(s.rules)}</p></details>
+    <div class="rec">${rec} · ${esc(s.sleeve)} sleeve</div><div><a class="cbtn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(issue(s.id+' '+s.name+': '))}">Discuss</a></div></article>`}).join('');
+}
+$('#sfilter').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;sFilter=b.dataset.s;const by={};D.closed.forEach(c=>{(by[c.strategy]??={n:0,p:0,w:0});by[c.strategy].n++;by[c.strategy].p+=c.pnl;if(c.pnl>0)by[c.strategy].w++});renderStrats(by)});
+
+let openRow=null;
+function renderJournal(){
+  const q=$('#jq').value.trim().toLowerCase(),f=$('#js').value;
+  const R=D.trades.map((t,i)=>({...t,i})).filter(t=>{const isOpen=/^open$/i.test(t.exit)||(!t.exit&&t.kind==='buy'&&t.pnl==null&&!['TSM'].includes(t.ticker));
+    if(f==='open'&&!isOpen)return false;if(f==='closed'&&isOpen)return false;return !q||(t.ticker+' '+t.strategy).toLowerCase().includes(q)}).reverse();
+  $('#jlede').textContent=`All ${D.trades.length} rows from the policy journal, newest first. Select a row for its thesis, stop and target.`;
+  $('#jtab tbody').innerHTML=R.map(t=>{const x=t.exit&&t.exit!=='Open'?t.exit.split(' (')[0]:(t.exit||'—');
+    let h=`<tr class="row" data-i="${t.i}" tabindex="0"><td>${esc(fd(t.date))}</td><td><b>${esc(t.ticker)}</b></td><td>${esc(t.strategy)}</td><td>${esc(t.account.replace('Agentic ','').replace(/[()]/g,''))}</td><td class="num">${esc(t.entry)}</td><td>${esc(x)}</td><td class="num ${t.pnl<0?'neg':''}">${esc(t.pnl_text||'')}</td></tr>`;
+    if(openRow===t.i)h+=`<tr class="sub"><td colspan="7"><dl class="kv"><dt>Structure</dt><dd>${esc(t.structure)}</dd><dt>Thesis</dt><dd>${esc(t.thesis)}</dd><dt>Catalyst</dt><dd>${esc(t.catalyst)}</dd><dt>Stop</dt><dd>${esc(t.stop)}</dd><dt>Target</dt><dd>${esc(t.target)}</dd><dt>Risk</dt><dd>${esc(t.risk)}</dd><dt>Followed rules?</dt><dd>${esc(t.rules)}</dd></dl></td></tr>`;
+    return h}).join('')||'<tr><td colspan="7">No rows match.</td></tr>';
+}
+$('#jq').addEventListener('input',renderJournal);$('#js').addEventListener('change',renderJournal);
+const tog=tr=>{const i=+tr.dataset.i;openRow=openRow===i?null:i;renderJournal()};
+$('#jtab').addEventListener('click',e=>{const tr=e.target.closest('tr.row');if(tr)tog(tr)});
+$('#jtab').addEventListener('keydown',e=>{const tr=e.target.closest('tr.row');if(tr&&(e.key==='Enter'||e.key===' ')){e.preventDefault();tog(tr)}});
+
+function renderReports(){
+  const L=[['Trading Policy (source of truth)',D.docs.policy],['Strategy Lab (register and research runs)',D.docs.lab],['Agent guide (AGENTS.md)',GH+'/blob/main/AGENTS.md'],['Open issues and discussion',GH+'/issues'],['Repository',GH]];
+  $('#replist').innerHTML=L.filter(l=>/^https:\/\//.test(l[1])).map(l=>`<a href="${esc(l[1])}">${esc(l[0])}</a>`).join('');
+}
+
+const cumS=$('#cumsvg');
+function drawCum(){
+  if(!D)return;const W=cumS.clientWidth,H=cumS.clientHeight;if(!W)return;
+  const pts=[['2026-10-08',0]];let c=0;D.closed.forEach(t=>{c+=t.pnl;pts.push([t.closed,c])});pts.push([D.asof.slice(0,10),c]);
+  const t0=pd(pts[0][0]),t1=pd(pts[pts.length-1][0]),span=t1-t0;
+  const lo=Math.min(...pts.map(p=>p[1])),top=26,bot=H-34,nar=W<520;
+  const x=d=>(pd(d)-t0)/span*W,y=v=>top+(0-v)/(0-lo*1.12)*(bot-top);
+  let path=`M0 ${y(0)}`;pts.forEach((p,i)=>{if(i)path+=` H${x(p[0])}`;path+=` V${y(p[1])}`});
+  const area=path+` V${y(0)} Z`;
+  const ticks=[];for(let v=0;v>lo*1.1;v-=10)ticks.push(v);
+  const mins=pts.reduce((a,p)=>p[1]<a[1]?p:a);
+  let g=ticks.map(v=>`<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>`).join('');
+  g+=`<path d="${area}" fill="var(--red)" opacity=".92"/><path d="${path}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
+  if(!nar)g+=ticks.map(v=>`<text x="4" y="${y(v)+16}" style="fill:var(--mute)">${v===0?'':'−$'+(-v)}</text>`).join('');
+  ['2026-10-08','2026-11-01','2026-12-01'].forEach(d=>{const X=x(d);g+=`<text x="${Math.min(Math.max(X,0),W-40)}" y="${H-10}">${fd(d)}</text>`});
+  const lx=x(mins[0]),ly=y(mins[1]);
+  g+=`<text class="lab" x="${Math.min(lx,W-150)}" y="${Math.min(ly+22,H-40)}">${money(mins[1])} cumulative</text>`;
+  g+=`<text class="lab" x="8" y="${y(0)-8}">Realized P&amp;L since Oct 8</text>`;
+  cumS.innerHTML=g;
+}
+const cumRO=new ResizeObserver(drawCum);cumRO.observe(cumS);
+
+/* ---------- board ---------- */
+const STAT=['Open','In progress','Done'];
+function renderBoard(){
+  $('#bstatus').textContent=`${items.length} items. To add or update one, open an issue or a pull request that edits board.json.`;
+  $('#bcols').innerHTML=STAT.map(s=>{const L=items.filter(d=>(d.status||'Open')===s).sort((a,b)=>String(b.created).localeCompare(String(a.created)));
+    return `<div class="col"><h3>${s} · ${L.length}</h3>${L.map(d=>`<div class="item"><div class="meta"><span class="pill">${esc(d.type||'Idea')}</span>${d.strategy?`<span class="pill">${esc(d.strategy)}</span>`:''}${d.for&&d.for!=='Anyone'?`<span>for ${esc(d.for)}</span>`:''}</div><div class="tt">${esc(d.title)}</div>${d.body?`<p class="bd">${esc(d.body)}</p>`:''}<div class="meta">${esc(d.author||'Someone')}${d.created?' · '+esc(fd(String(d.created))):''}</div><div class="act"><a class="cbtn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(issue('Board: '+d.title))}">Discuss</a></div></div>`).join('')||'<p class="empty">Nothing here yet.</p>'}</div>`}).join('');
+}
+$('#copyschema').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#schema').textContent);$('#copyschema').textContent='Copied'}catch(e){$('#copyschema').textContent='Select the text to copy'}});
+fetch('board.json').then(r=>r.json()).then(b=>{items=Array.isArray(b)?b:[];renderBoard()}).catch(()=>{$('#bstatus').textContent='board.json did not load.'});
+
+fetch('data.json').then(r=>r.json()).then(d=>{D=d;render()}).catch(()=>{$('#sublede').textContent='The data file did not load. Reload the page.'});
+}
+</script>
+</body>
+</html>
