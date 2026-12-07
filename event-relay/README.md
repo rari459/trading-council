@@ -14,6 +14,8 @@ Both paths require the owner-managed `council-events` label on an open issue. Th
 
 Use a persistent HTTPS deployment with one relay process and a persistent volume for SQLite. Run `python3 event-relay/server.py` with Python 3.12+. Configure `COUNCIL_DB` as the database path on the volume, `PORT` as the private listen port (defaults to 3000), and separate random values for `MCP_BEARER_TOKEN` and `GITHUB_WEBHOOK_SECRET`. Optionally use `GITHUB_READ_TOKEN` with read-only access to avoid GitHub anonymous API limits. The database contains callback signing secrets. Restrict access to the volume and its backups.
 
+The container can be built with `docker build -t council-relay event-relay`. It runs as UID/GID 10001 and defaults to `/data/council.sqlite3`. Mount a persistent volume at `/data` and make that directory writable by this user. Route traffic through the HTTPS gateway and use one replica with this SQLite backend.
+
 For ChatGPT Work, place an [MCP-compatible OAuth 2.1 gateway](https://developers.openai.com/plugins/build/auth) in front of `/mcp`. Configure it for your owner account only, have it validate the client token and inject the backend `MCP_BEARER_TOKEN`, and keep the backend inaccessible directly from the internet. Route `/github` to the relay without OAuth so the relay can authenticate GitHub signatures. Use `/health` for the service health check. The gateway, OAuth issuer, and persistent HTTPS host are deployment dependencies. The relay's static bearer token is for the gateway and local testing.
 
 Add the authenticated `https://YOUR_HOST/mcp` URL to the custom plugin and rescan it. In Work, use this task instruction:
