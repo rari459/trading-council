@@ -1,9 +1,9 @@
 {
- "asof": "2026-12-07 08:24 PT",
+ "asof": "2026-12-07 10:13 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1838.49,
-  "cash": 53.22,
+  "total": 1840.55,
+  "cash": 68.69,
   "equity": 1785.27
  },
  "positions": [
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1416.38,
-   "value": 183.11,
+   "price": 1428.79,
+   "value": 184.71,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 435.495,
-   "value": 178.94,
+   "price": 434.07,
+   "value": 178.36,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 report Dec 9",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 308.49,
-   "value": 160.21,
+   "price": 309.435,
+   "value": 160.7,
    "cost": 180.0
   },
   {
@@ -45,11 +45,11 @@
    "strategy": "—",
    "sleeve": "Cash parking",
    "plan": "Idle cash above the $50 floor",
-   "shares": 2.995676,
+   "shares": 1.995676,
    "avg": 100.63,
-   "price": 100.475935,
-   "value": 300.99,
-   "cost": 301.45
+   "price": 100.478,
+   "value": 200.52,
+   "cost": 200.82
   },
   {
    "ticker": "MSFT",
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 454.06,
-   "value": 137.78,
+   "price": 452.085,
+   "value": 137.18,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 417.08,
-   "value": 163.43,
+   "price": 418.22,
+   "value": 163.88,
    "cost": 170.0
   },
   {
@@ -80,20 +80,20 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 677.52,
-   "value": 175.98,
+   "price": 675.77,
+   "value": 175.53,
    "cost": 170.0
   },
   {
    "ticker": "AMZN",
    "strategy": "S2",
    "sleeve": "Long-term",
-   "plan": "Thesis review at ~$193; tranche 2 pending; Q4 Feb 4 (tentative)",
-   "shares": 0.330186,
-   "avg": 257.43,
-   "price": 255.915,
-   "value": 84.5,
-   "cost": 85.0
+   "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
+   "shares": 0.663478,
+   "avg": 256.23,
+   "price": 254.97,
+   "value": 169.17,
+   "cost": 170.0
   },
   {
    "ticker": "AZO",
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $3,095.07; exit at the Dec 7 close (report Dec 8 am)",
    "shares": 0.03037,
    "avg": 3292.72,
-   "price": 3131.01,
-   "value": 95.09,
+   "price": 3167.49,
+   "value": 96.2,
    "cost": 100.0
   },
   {
@@ -113,8 +113,8 @@
    "plan": "Stop: close ≤ $645.47; exit at the Dec 8 close (report Dec 8 pm)",
    "shares": 0.14563,
    "avg": 686.67,
-   "price": 719.53,
-   "value": 104.79,
+   "price": 721.87,
+   "value": 105.13,
    "cost": 100.0
   },
   {
@@ -124,8 +124,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 355.72,
-   "value": 99.7,
+   "price": 353.07,
+   "value": 98.95,
    "cost": 100.0
   },
   {
@@ -135,8 +135,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 250.32,
-   "value": 101.09,
+   "price": 251.46,
+   "value": 101.55,
    "cost": 100.0
   }
  ],
@@ -1347,6 +1347,25 @@
    "pnl": null,
    "rules": "Yes",
    "amount": 100,
+   "kind": "buy"
+  },
+  {
+   "date": "2026-12-07",
+   "account": "Agentic (long-term)",
+   "ticker": "AMZN",
+   "strategy": "S2",
+   "structure": "S2 Live: $85 stock, 0.333292 sh, tranche 2 of 2 (fractional market, 12:50 ET midday run); funded by selling 1 SGOV ($100.47 limit). Position now 0.663478 sh, avg ~$256.22 (~$169, under $175)",
+   "thesis": "Margins, growth, moat unchanged since tranche 1 (Nov 23): gross margin 53.2% and rising, record 13.9% operating margin, AWS +39%. Price $255.03, flat vs tranche 1 ($257.43) and +0.2% today while SPY fell 1.2%; news is the market-wide AI-financing worry, no thesis-breaking item found. Added to keep the account inside 80–95% invested: AZO's scheduled S5 exit at today's close would leave it near 75%, and S5 and S15 are blocked while SPY is below its 200-day. Puts the long-term sleeve at ~$1,168 (~64%), above the 40–60% band, which the Oct 13 table marks as flexible. No AMZN trades in any account in 30 days (wash-sale clear)",
+   "catalyst": "Q3 reported Oct 29 (passed); Q4 Feb 4 (tentative)",
+   "entry": "$255.03",
+   "stop": "Thesis review at −25% of blended cost (~$192)",
+   "target": "Long-term hold",
+   "risk": "n/a",
+   "exit": "Open",
+   "pnl_text": "Open",
+   "pnl": null,
+   "rules": "Yes (sleeve above 60%; see thesis)",
+   "amount": 85,
    "kind": "buy"
   }
  ],
