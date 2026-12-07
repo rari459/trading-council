@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-07 10:13 PT",
+ "asof": "2026-12-07 10:35 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1840.55,
+  "total": 1841.27,
   "cash": 68.69,
-  "equity": 1785.27
+  "equity": 1772.58
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1428.79,
-   "value": 184.71,
+   "price": 1425.36,
+   "value": 184.27,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 434.07,
-   "value": 178.36,
+   "price": 434.24,
+   "value": 178.43,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 report Dec 9",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 309.435,
-   "value": 160.7,
+   "price": 309.123,
+   "value": 160.53,
    "cost": 180.0
   },
   {
@@ -47,8 +47,8 @@
    "plan": "Idle cash above the $50 floor",
    "shares": 1.995676,
    "avg": 100.63,
-   "price": 100.478,
-   "value": 200.52,
+   "price": 100.47,
+   "value": 200.51,
    "cost": 200.82
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 452.085,
-   "value": 137.18,
+   "price": 452.485,
+   "value": 137.3,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 418.22,
-   "value": 163.88,
+   "price": 419.0,
+   "value": 164.18,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 675.77,
-   "value": 175.53,
+   "price": 675.95,
+   "value": 175.57,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 254.97,
-   "value": 169.17,
+   "price": 255.345,
+   "value": 169.42,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $3,095.07; exit at the Dec 7 close (report Dec 8 am)",
    "shares": 0.03037,
    "avg": 3292.72,
-   "price": 3167.49,
-   "value": 96.2,
+   "price": 3204.565,
+   "value": 97.32,
    "cost": 100.0
   },
   {
@@ -113,8 +113,8 @@
    "plan": "Stop: close ≤ $645.47; exit at the Dec 8 close (report Dec 8 pm)",
    "shares": 0.14563,
    "avg": 686.67,
-   "price": 721.87,
-   "value": 105.13,
+   "price": 721.435,
+   "value": 105.06,
    "cost": 100.0
   },
   {
@@ -124,8 +124,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 353.07,
-   "value": 98.95,
+   "price": 351.855,
+   "value": 98.61,
    "cost": 100.0
   },
   {
@@ -135,8 +135,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 251.46,
-   "value": 101.55,
+   "price": 251.11,
+   "value": 101.41,
    "cost": 100.0
   }
  ],
