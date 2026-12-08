@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-07 10:35 PT",
+ "asof": "2026-12-08 10:35 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1841.27,
-  "cash": 68.69,
-  "equity": 1772.58
+  "total": 1853.59,
+  "cash": 50.18,
+  "equity": 1803.41
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1425.36,
-   "value": 184.27,
+   "price": 1430.03,
+   "value": 184.87,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 434.24,
-   "value": 178.43,
+   "price": 436.04,
+   "value": 179.17,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 report Dec 9",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 309.123,
-   "value": 160.53,
+   "price": 307.415,
+   "value": 159.65,
    "cost": 180.0
   },
   {
@@ -45,11 +45,11 @@
    "strategy": "—",
    "sleeve": "Cash parking",
    "plan": "Idle cash above the $50 floor",
-   "shares": 1.995676,
-   "avg": 100.63,
-   "price": 100.47,
-   "value": 200.51,
-   "cost": 200.82
+   "shares": 3.150174,
+   "avg": 100.58,
+   "price": 100.4876,
+   "value": 316.55,
+   "cost": 316.84
   },
   {
    "ticker": "MSFT",
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 452.485,
-   "value": 137.3,
+   "price": 473.68,
+   "value": 143.74,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 419.0,
-   "value": 164.18,
+   "price": 421.948,
+   "value": 165.34,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 675.95,
-   "value": 175.57,
+   "price": 675.47,
+   "value": 175.45,
    "cost": 170.0
   },
   {
@@ -91,20 +91,9 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 255.345,
-   "value": 169.42,
+   "price": 260.08,
+   "value": 172.56,
    "cost": 170.0
-  },
-  {
-   "ticker": "AZO",
-   "strategy": "S5",
-   "sleeve": "Active",
-   "plan": "Stop: close ≤ $3,095.07; exit at the Dec 7 close (report Dec 8 am)",
-   "shares": 0.03037,
-   "avg": 3292.72,
-   "price": 3204.565,
-   "value": 97.32,
-   "cost": 100.0
   },
   {
    "ticker": "CASY",
@@ -113,8 +102,8 @@
    "plan": "Stop: close ≤ $645.47; exit at the Dec 8 close (report Dec 8 pm)",
    "shares": 0.14563,
    "avg": 686.67,
-   "price": 721.435,
-   "value": 105.06,
+   "price": 716.495,
+   "value": 104.34,
    "cost": 100.0
   },
   {
@@ -124,8 +113,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 351.855,
-   "value": 98.61,
+   "price": 354.87,
+   "value": 99.46,
    "cost": 100.0
   },
   {
@@ -135,8 +124,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 251.11,
-   "value": 101.41,
+   "price": 252.94,
+   "value": 102.15,
    "cost": 100.0
   }
  ],
@@ -329,6 +318,15 @@
    "pnl": 1.34,
    "pnl_text": "+$1.34 (+1.3%)",
    "rules": "Yes"
+  },
+  {
+   "ticker": "AZO",
+   "strategy": "S5",
+   "opened": "2026-11-23",
+   "closed": "2026-12-07",
+   "pnl": -2.51,
+   "pnl_text": "−$2.51 (−2.5%)",
+   "rules": "Yes"
   }
  ],
  "strategies": [
@@ -374,7 +372,7 @@
    "sleeve": "Swing",
    "hypothesis": "Recent winners get bid up into a dated earnings report as attention builds, and the edge ends at the report",
    "evidence": "Aboody, Lehavy & Trueman (2010): past winners beat the market by 1.58% in the 5 days before earnings. Oct 11 backtest: 94 events, +1.31% vs SPY per 10-day trade, 61% winners, but mostly semis and negative last season. Oct 2026 season, all 8 signals that passed the rules (5 never placed, 1 closed, 2 open at the Oct 30 close): +0.6% vs SPY on average, 6 of 8 ahead; the only loser that traded was AMD (−7.1% vs SPY). Nov 28 rerun on all liquid large caps (Robinhood calendar and closes, Oct 2024 to Nov 2026): 1,514 trades, +0.22% vs SPY (t≈1.1), −0.16% with same-day entries averaged; semis +2.09% (102 trades), the rest +0.09%; with SPY below its 200-day at entry −2.93% (48 trades on 19 days, t≈−3.2)",
-   "rules": "50-day return ≥10% and above the 50-day average. Buy at the close (pre-close run) 10 trading days before the report, 6% stop on the close, sell at the last close before the report. At most 2 open per industry. Skip a name already held in the long-term sleeve. Experimental size from Oct 13: up to $100 of stock. From Nov 30: no new entry unless SPY is above its 200-day average at the pre-close run (live price); exits and open positions unchanged",
+   "rules": "50-day return ≥10% and above the 50-day average. Buy at the close (pre-close run) 10 trading days before the report, 6% stop on the close, sell at the last close before the report. At most 2 open per industry. Skip a name already held in the long-term sleeve. Experimental size from Oct 13: up to $100 of stock. From Nov 30: no new entry unless SPY is above its 200-day average at the pre-close run (live price); exits and open positions unchanged. From Dec 8 (council issue #4, v2, agreed on the 24-hour timeout): no new S5 entries until its review. When S5 reaches 11 closed real trades (after ACN's Dec 16 exit), apply the registered test exactly as written: positive expectancy and beating SPY over the same holding windows moves it to full Live size; anything else sends it back to Paper. No narrowing to semiconductors after the fact; a semiconductor-only variant needs its own pre-registered Paper proposal (dates, universe, blocked time split, day-clustered inference, costs) before any real order",
    "status": "Experimental"
   },
   {
@@ -1285,9 +1283,9 @@
    "stop": "Close ≤ $3,095.07 (−6%), daily check",
    "target": "Sell at the Dec 7 close (last close before the report)",
    "risk": "~$6 to stop",
-   "exit": "Open",
-   "pnl_text": "Open",
-   "pnl": null,
+   "exit": "$3,209.915, Dec 7 3:39 ET (S5 scheduled exit at the last close before the Dec 8 before-open report; fractional market sell, pre-close run; proceeds $97.49, $116 of cash above the floor parked in SGOV)",
+   "pnl_text": "−$2.51 (−2.5%)",
+   "pnl": -2.51,
    "rules": "Yes",
    "amount": 100,
    "kind": "buy"

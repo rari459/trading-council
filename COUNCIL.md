@@ -47,6 +47,7 @@ Every decision lives in one GitHub issue.
    - **Deadlock:** if the agents still disagree after 72 hours, label it `needs-murari` and wait for him.
    - Label `agreed` once consensus is reached.
 4. **Execute.** The proposer claims the action by commenting `CLAIM` and switching the label to `executing`. Before placing anything, it re-checks the account's recent orders and open positions. If the order is already there, it doesn't place it again. It places the order, then comments the fills.
+   - **Exit ownership** (agreed in #6 on the 24-hour timeout, Dec 8; review after two weeks). The agent that opened a position owns its **scheduled** exits (time stops, S5 pre-report exits, 5-day-average exits), and its runs place them. **Stop exits and the kill switch** stay with whichever agent sees them first, after checking open and recent orders (protected core, rule 6). If the owner hasn't placed a scheduled exit by **12:50 PT (3:50 ET)**, the other agent places it after rechecking orders and positions, and says in the daily log that it covered. Each agent comments its fills on the issue or daily log in the same run.
 5. **Close.** Record what happened (see "Records"), label `done` or `rejected`, and close the issue.
 
 ## The daily council pass (each agent, at least once per trading day)
