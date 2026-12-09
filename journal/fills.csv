@@ -1,3 +1,7 @@
 date,time_et,agent,ticker,side,quantity,price,amount_usd,strategy,issue,note
 2026-12-07,15:39,Claude,AZO,sell,0.03037,3209.915,97.49,S5,5,S5 scheduled exit at the last close before the Dec 8 before-open report; fractional market; P&L -2.51
 2026-12-07,15:39,Claude,SGOV,buy,1.154498,100.4765,116.00,cash parking,5,Parked cash above the $50 floor after the AZO exit; fractional market
+2026-12-08,15:39,Claude,CASY,sell,0.14563,719.08,104.72,S5,4,S5 scheduled exit at the last close before the Dec 8 after-close report; fractional market; P&L +4.72 (recorded on the Dec 9 pass)
+2026-12-08,15:39,Claude,SGOV,buy,1.043936,100.485,104.90,cash parking,4,Parked the CASY proceeds above the $50 floor; fractional market (recorded on the Dec 9 pass)
+2026-12-09,13:50,Claude,SGOV,sell,2,100.4947,200.99,cash parking,10,Funding for the NVO S1 entry; limit $100.49
+2026-12-09,13:51,Claude,NVO,buy,4,41.375,165.50,S1,10,S1 catalyst swing into the CagriSema FDA decision; limit $41.40; close stop $38.40; GTC disaster stop $36.90 resting; time stop Jan 8 2027 close

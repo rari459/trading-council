@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-08 10:35 PT",
+ "asof": "2026-12-09 10:52 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1853.59,
-  "cash": 50.18,
-  "equity": 1803.41
+  "total": 1849.88,
+  "cash": 85.49,
+  "equity": 1764.39
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1430.03,
-   "value": 184.87,
+   "price": 1414.99,
+   "value": 182.93,
    "cost": 159.0
   },
   {
@@ -25,19 +25,19 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 436.04,
-   "value": 179.17,
+   "price": 439.22,
+   "value": 180.47,
    "cost": 162.0
   },
   {
    "ticker": "AVGO",
    "strategy": "S2",
    "sleeve": "Long-term",
-   "plan": "Thesis review at ~$260; FQ4 report Dec 9",
+   "plan": "Thesis review at ~$260; FQ4 report Dec 9 after close (recheck Dec 10)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 307.415,
-   "value": 159.65,
+   "price": 313.51,
+   "value": 162.81,
    "cost": 180.0
   },
   {
@@ -45,11 +45,11 @@
    "strategy": "—",
    "sleeve": "Cash parking",
    "plan": "Idle cash above the $50 floor",
-   "shares": 3.150174,
-   "avg": 100.58,
-   "price": 100.4876,
-   "value": 316.55,
-   "cost": 316.84
+   "shares": 2.19411,
+   "avg": 100.55,
+   "price": 100.49,
+   "value": 220.49,
+   "cost": 220.62
   },
   {
    "ticker": "MSFT",
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 473.68,
-   "value": 143.74,
+   "price": 459.24,
+   "value": 139.35,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 421.948,
-   "value": 165.34,
+   "price": 421.83,
+   "value": 165.29,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 675.47,
-   "value": 175.45,
+   "price": 677.95,
+   "value": 176.09,
    "cost": 170.0
   },
   {
@@ -91,20 +91,9 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 260.08,
-   "value": 172.56,
+   "price": 258.43,
+   "value": 171.46,
    "cost": 170.0
-  },
-  {
-   "ticker": "CASY",
-   "strategy": "S5",
-   "sleeve": "Active",
-   "plan": "Stop: close ≤ $645.47; exit at the Dec 8 close (report Dec 8 pm)",
-   "shares": 0.14563,
-   "avg": 686.67,
-   "price": 716.495,
-   "value": 104.34,
-   "cost": 100.0
   },
   {
    "ticker": "HEI",
@@ -113,8 +102,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 354.87,
-   "value": 99.46,
+   "price": 360.73,
+   "value": 101.1,
    "cost": 100.0
   },
   {
@@ -124,9 +113,20 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 252.94,
-   "value": 102.15,
+   "price": 246.8,
+   "value": 99.67,
    "cost": 100.0
+  },
+  {
+   "ticker": "NVO",
+   "strategy": "S1",
+   "sleeve": "Swing",
+   "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
+   "shares": 4,
+   "avg": 41.375,
+   "price": 41.375,
+   "value": 165.5,
+   "cost": 165.5
   }
  ],
  "closed": [
@@ -327,6 +327,15 @@
    "pnl": -2.51,
    "pnl_text": "−$2.51 (−2.5%)",
    "rules": "Yes"
+  },
+  {
+   "ticker": "CASY",
+   "strategy": "S5",
+   "opened": "2026-11-24",
+   "closed": "2026-12-08",
+   "pnl": 4.72,
+   "pnl_text": "+$4.72 (+4.7%)",
+   "rules": "Yes"
   }
  ],
  "strategies": [
@@ -335,7 +344,7 @@
    "name": "Catalyst swing",
    "sleeve": "Swing",
    "hypothesis": "A dated catalyst plus an intact uptrend gets mispriced going into the event",
-   "evidence": "Your playbook; first trade TSM, Oct 8",
+   "evidence": "Your playbook; first trade TSM, Oct 8 (−$9.22); second trade NVO, Dec 9 (4 sh at $41.375 into the CagriSema FDA decision, council issue #10, open)",
    "rules": "Above the 50-day average, catalyst within 4 weeks, stop at the invalidation level, target at least 2× the risk, out in 4 weeks",
    "status": "Live"
   },
@@ -1302,9 +1311,9 @@
    "stop": "Close ≤ $645.47 (−6%), daily check",
    "target": "Sell at the Dec 8 close (last close before the report)",
    "risk": "~$6 to stop",
-   "exit": "Open",
-   "pnl_text": "Open",
-   "pnl": null,
+   "exit": "$719.08, Dec 8 3:39 ET (S5 scheduled exit at the last close before the Dec 8 after-close report; fractional market sell, pre-close run; proceeds $104.72, $104.90 parked in SGOV)",
+   "pnl_text": "+$4.72 (+4.7%)",
+   "pnl": 4.72,
    "rules": "Yes",
    "amount": 100,
    "kind": "buy"
@@ -1364,6 +1373,25 @@
    "pnl": null,
    "rules": "Yes (sleeve above 60%; see thesis)",
    "amount": 85,
+   "kind": "buy"
+  },
+  {
+   "date": "2026-12-09",
+   "account": "Agentic (swing)",
+   "ticker": "NVO",
+   "strategy": "S1",
+   "structure": "S1 Live: 4 whole shares (limit $41.40, 1:51 ET); $165.50, funded by selling 2 SGOV at $100.4947. GTC stop $36.90 resting. Council issue #10",
+   "thesis": "First pick under directive #7 (international ADR). ~10.3x trailing earnings despite raised Nov 4 guidance, Q3 adjusted operating profit +27% at CER and the Wegovy pill's DKK 5.4bn Q3; back above its 50-day after a 2-month base",
+   "catalyst": "CagriSema US FDA decision guided for Q4 2026 (December per Prime Therapeutics; no published PDUFA date)",
+   "entry": "$41.375",
+   "stop": "Close ≤ $38.40, daily check; resting stop $36.90",
+   "target": "$46.40; time stop Jan 8, 2027 close or 3 trading days after the FDA decision",
+   "risk": "~$11.90 to the close stop",
+   "exit": "Open",
+   "pnl_text": "Open",
+   "pnl": null,
+   "rules": "Yes",
+   "amount": 165.5,
    "kind": "buy"
   }
  ],
