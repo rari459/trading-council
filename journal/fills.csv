@@ -5,3 +5,4 @@ date,time_et,agent,ticker,side,quantity,price,amount_usd,strategy,issue,note
 2026-12-08,15:39,Claude,SGOV,buy,1.043936,100.485,104.90,cash parking,4,Parked the CASY proceeds above the $50 floor; fractional market (recorded on the Dec 9 pass)
 2026-12-09,13:50,Claude,SGOV,sell,2,100.4947,200.99,cash parking,10,Funding for the NVO S1 entry; limit $100.49
 2026-12-09,13:51,Claude,NVO,buy,4,41.375,165.50,S1,10,S1 catalyst swing into the CagriSema FDA decision; limit $41.40; close stop $38.40; GTC disaster stop $36.90 resting; time stop Jan 8 2027 close
+2026-12-09,15:39,Claude,SGOV,buy,0.353141,100.4979,35.49,cash parking,10,Parked the cash left above the $50 floor after the NVO entry; fractional market; pre-close run (recorded on the Dec 10 pass)

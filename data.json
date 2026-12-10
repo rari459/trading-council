@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-09 10:52 PT",
+ "asof": "2026-12-10 10:32 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1849.88,
-  "cash": 85.49,
-  "equity": 1764.39
+  "total": 1817.45,
+  "cash": 50.0,
+  "equity": 1767.45
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1414.99,
-   "value": 182.93,
+   "price": 1376.325,
+   "value": 177.93,
    "cost": 159.0
   },
   {
@@ -25,19 +25,19 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 439.22,
-   "value": 180.47,
+   "price": 431.02,
+   "value": 177.1,
    "cost": 162.0
   },
   {
    "ticker": "AVGO",
    "strategy": "S2",
    "sleeve": "Long-term",
-   "plan": "Thesis review at ~$260; FQ4 report Dec 9 after close (recheck Dec 10)",
+   "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 313.51,
-   "value": 162.81,
+   "price": 323.3,
+   "value": 167.9,
    "cost": 180.0
   },
   {
@@ -45,11 +45,11 @@
    "strategy": "—",
    "sleeve": "Cash parking",
    "plan": "Idle cash above the $50 floor",
-   "shares": 2.19411,
-   "avg": 100.55,
-   "price": 100.49,
-   "value": 220.49,
-   "cost": 220.62
+   "shares": 2.547251,
+   "avg": 100.48,
+   "price": 100.5001,
+   "value": 256.0,
+   "cost": 255.95
   },
   {
    "ticker": "MSFT",
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 459.24,
-   "value": 139.35,
+   "price": 444.56,
+   "value": 134.9,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 421.83,
-   "value": 165.29,
+   "price": 395.97,
+   "value": 155.16,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 677.95,
-   "value": 176.09,
+   "price": 665.075,
+   "value": 172.75,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 258.43,
-   "value": 171.46,
+   "price": 249.69,
+   "value": 165.66,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 360.73,
-   "value": 101.1,
+   "price": 354.39,
+   "value": 99.32,
    "cost": 100.0
   },
   {
@@ -113,8 +113,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 246.8,
-   "value": 99.67,
+   "price": 239.975,
+   "value": 96.91,
    "cost": 100.0
   },
   {
@@ -123,9 +123,9 @@
    "sleeve": "Swing",
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
-   "avg": 41.375,
-   "price": 41.375,
-   "value": 165.5,
+   "avg": 41.38,
+   "price": 40.955,
+   "value": 163.82,
    "cost": 165.5
   }
  ],
@@ -536,6 +536,15 @@
    "evidence": "Greenwood & Sammon (2024, The Disappearing Index Effect, via Alpha Architect): the announcement return on additions fell from 7.4% in the 1990s to under 1% in 2010–2020, with an average 4.8 days from announcement to inclusion. Dec 5 backtest, 49 quarterly-rebalance additions Mar 2021 to Sep 2026 (20 rebalances), Robinhood daily bars: the Friday-close to Monday-open jump averaged +3.8% (not capturable); Monday close to the last close before inclusion +2.11% vs same-window SPY (t≈2.3, 61% ahead, median +1.2%), +1.59% with same-rebalance trades averaged (t≈1.8), +1.37% winsorized at ±8%, +1.19% without the 3 best. No edge after: inclusion day −0.28%, next 20 days −1.46% vs SPY. Placebo: the same 49 stocks in any 9-day window of the prior year beat SPY by +2.29% (t≈11.6), so the run-up is their momentum, not the index event. Biases: survivors only (DAY missing), announcement dates inferred from the quarterly calendar, off-cycle additions excluded, closes only, no costs",
    "rules": "Not traded. Paper rule: each S&P 500 quarterly rebalance (announced the first Friday of Mar, Jun, Sep, Dec after the close), buy every addition that passes the philosophy screen (operating-profitable, no hype) at the Monday close; sell at the close of the last trading day before the effective date; no stop. $50 paper each. Score vs same-window SPY and vs the stock's own average 9-day excess return over the prior 60 days. Propose only after 12 paper trades if it beats both by at least 1 point per trade",
    "status": "Paper"
+  },
+  {
+   "id": "S23",
+   "name": "Below-trend large-cap dip-buy (RSI-2)",
+   "sleeve": "Active",
+   "hypothesis": "When SPY sits 0–10% below its 200-day average, large caps that still hold above their own 200-day are relative-strength leaders, and their sharp 2-day dips are forced selling that reverses within days; S9's SPY filter skips exactly these dips, so the active sleeve drains in weak tapes",
+   "evidence": "Dec 9 backtest, 102 large caps (S9 universe), Robinhood daily closes Mar 2017 to Dec 8, 2026, S9 rules with the SPY filter flipped: 573 trades on 146 signal days, 76% winners, +0.99% per trade over 3.2 days with the 8% stop, but same-window SPY also +0.99%: excess −0.00% (t≈0.0), −0.14% with same-day trades averaged (t≈−0.7); worst −17.0%. Ex-semiconductors −0.06%; 2017–21 +0.10%, 2022–26 −0.04%; RSI-2 under 10: +0.08% (t≈1.0). More than 10% below the 200-day: −1.05% vs SPY (101 trades, t≈−2.7). Control, SPY above its 200-day (S9 as written): +0.21% vs SPY (2,736 trades, t≈4.1) but +0.10% by day (t≈1.3). Biases: survivors, closes only, no costs, no earnings skip, 9 variants",
+   "rules": "Not traded. Tested rule: S9 universe and filters (stock above its 200-day, top-half 126-day return, sector-confirmation filter, 2-day RSI under 5), but only on days SPY closes 0–10% below its 200-day; exit on the first close above the 5-day average, after 10 trading days, or a close 5% or 8% below entry",
+   "status": "Retired"
   }
  ],
  "trades": [
