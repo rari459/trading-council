@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-10 10:32 PT",
+ "asof": "2026-12-11 10:32 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1817.45,
+  "total": 1838.31,
   "cash": 50.0,
-  "equity": 1767.45
+  "equity": 1788.31
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1376.325,
-   "value": 177.93,
+   "price": 1379.295,
+   "value": 178.31,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 431.02,
-   "value": 177.1,
+   "price": 431.17,
+   "value": 177.16,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 323.3,
-   "value": 167.9,
+   "price": 351.2,
+   "value": 182.39,
    "cost": 180.0
   },
   {
@@ -47,8 +47,8 @@
    "plan": "Idle cash above the $50 floor",
    "shares": 2.547251,
    "avg": 100.48,
-   "price": 100.5001,
-   "value": 256.0,
+   "price": 100.5438,
+   "value": 256.11,
    "cost": 255.95
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 444.56,
-   "value": 134.9,
+   "price": 441.8853,
+   "value": 134.09,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 395.97,
-   "value": 155.16,
+   "price": 401.0,
+   "value": 157.13,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 665.075,
-   "value": 172.75,
+   "price": 663.15,
+   "value": 172.25,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 249.69,
-   "value": 165.66,
+   "price": 252.77,
+   "value": 167.71,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 354.39,
-   "value": 99.32,
+   "price": 365.63,
+   "value": 102.47,
    "cost": 100.0
   },
   {
@@ -113,8 +113,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 239.975,
-   "value": 96.91,
+   "price": 238.88,
+   "value": 96.47,
    "cost": 100.0
   },
   {
@@ -124,8 +124,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 40.955,
-   "value": 163.82,
+   "price": 41.025,
+   "value": 164.1,
    "cost": 165.5
   }
  ],
