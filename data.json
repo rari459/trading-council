@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-11 10:32 PT",
+ "asof": "2026-12-14 10:32 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1838.31,
+  "total": 1831.03,
   "cash": 50.0,
-  "equity": 1788.31
+  "equity": 1781.03
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1379.295,
-   "value": 178.31,
+   "price": 1360.7162,
+   "value": 175.91,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 431.17,
-   "value": 177.16,
+   "price": 430.26,
+   "value": 176.79,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 351.2,
-   "value": 182.39,
+   "price": 354.035,
+   "value": 183.86,
    "cost": 180.0
   },
   {
@@ -47,8 +47,8 @@
    "plan": "Idle cash above the $50 floor",
    "shares": 2.547251,
    "avg": 100.48,
-   "price": 100.5438,
-   "value": 256.11,
+   "price": 100.555,
+   "value": 256.14,
    "cost": 255.95
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 441.8853,
-   "value": 134.09,
+   "price": 432.03,
+   "value": 131.1,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 401.0,
-   "value": 157.13,
+   "price": 411.5,
+   "value": 161.24,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 663.15,
-   "value": 172.25,
+   "price": 659.14,
+   "value": 171.21,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 252.77,
-   "value": 167.71,
+   "price": 253.54,
+   "value": 168.22,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 365.63,
-   "value": 102.47,
+   "price": 367.87,
+   "value": 103.1,
    "cost": 100.0
   },
   {
@@ -113,8 +113,8 @@
    "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
    "shares": 0.403835,
    "avg": 247.63,
-   "price": 238.88,
-   "value": 96.47,
+   "price": 233.435,
+   "value": 94.27,
    "cost": 100.0
   },
   {
@@ -124,8 +124,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 41.025,
-   "value": 164.1,
+   "price": 39.86,
+   "value": 159.44,
    "cost": 165.5
   }
  ],
@@ -515,7 +515,7 @@
    "name": "Below-trend index dip-buy (RSI-2)",
    "sleeve": "Active",
    "hypothesis": "When SPY or QQQ sits 0–10% below its 200-day average, sharp 2-day selloffs are forced and short-horizon selling into thin liquidity, and the rebound is larger than in calm uptrends; the 200-day filter in S6 skips exactly these dips. Liquidity providers demand more when markets are stressed (Nagel 2012), so the reversal premium should rise, not vanish, below the trend",
-   "evidence": "Nagel (2012, NBER w17653): reversal returns proxy for liquidity-provision returns and rise sharply with the VIX. Nov 25 backtest, Robinhood daily closes Jan 2016 to Nov 25, 2026, 8% close stop: SPY 33 trades, 82% winners, +1.00% per trade over 3.4 days (t≈2.2) vs +0.04% for random 3-day holds in the same 0–10%-below band; QQQ 25 trades, +0.78% (t≈1.2), +0.44% vs same-window SPY. Combined 58 trades on 45 signal days: +0.62% per day with same-day trades averaged (t≈1.3); +0.75% in 2016–20 (24 trades), +1.02% in 2021–26 (34); worst −10.0% (Dec 2018). With the 5% stop: SPY +0.72%, QQQ +0.12%. Conditioning on VIX ≥25 added nothing (SPY +0.89% vs +0.50% below 25; QQQ +0.56% vs +1.05%). IWM failed (+0.10% at VIX 20–35). More than 10% below the 200-day: too few trades, mostly 2020 and 2022. Biases: about 20 variants, one ETF pair, closes only, no costs; derived from S6, which was just demoted",
+   "evidence": "Nagel (2012, NBER w17653): reversal returns proxy for liquidity-provision returns and rise sharply with the VIX. Nov 25 backtest, Robinhood daily closes Jan 2016 to Nov 25, 2026, 8% close stop: SPY 33 trades, 82% winners, +1.00% per trade over 3.4 days (t≈2.2) vs +0.04% for random 3-day holds in the same 0–10%-below band; QQQ 25 trades, +0.78% (t≈1.2), +0.44% vs same-window SPY. Combined 58 trades on 45 signal days: +0.62% per day with same-day trades averaged (t≈1.3); +0.75% in 2016–20 (24 trades), +1.02% in 2021–26 (34); worst −10.0% (Dec 2018). With the 5% stop: SPY +0.72%, QQQ +0.12%. Conditioning on VIX ≥25 added nothing (SPY +0.89% vs +0.50% below 25; QQQ +0.56% vs +1.05%). IWM failed (+0.10% at VIX 20–35). More than 10% below the 200-day: too few trades, mostly 2020 and 2022. Biases: about 20 variants, one ETF pair, closes only, no costs; derived from S6, which was just demoted. Dec 12 out-of-sample check, Sep 2008 to Dec 2015: SPY 20 trades, −0.01% per trade vs +0.39% for random in-band holds; QQQ 19 trades, +0.84% vs +1.01%; SPY and QQQ by day +0.38% (t≈0.7). IWM since 2016 +0.76% but only +0.11% vs same-window SPY, so no IWM leg",
    "rules": "Not traded. Paper rule: SPY and QQQ. At the close, 2-day RSI under 10 and the close between 0% and 10% below the 200-day average (S6 covers the above-trend case). Exit on the first close above the 5-day average, after 10 trading days, or on a close 8% below entry; never the same day. One position per ETF, $50 paper. Scored from closes in each research run. Propose only together with the S6 8% stop, after 10 paper signals, if expectancy beats random same-length holding by at least 0.3% per trade with same-day signals averaged",
    "status": "Paper"
   },
@@ -544,6 +544,15 @@
    "hypothesis": "When SPY sits 0–10% below its 200-day average, large caps that still hold above their own 200-day are relative-strength leaders, and their sharp 2-day dips are forced selling that reverses within days; S9's SPY filter skips exactly these dips, so the active sleeve drains in weak tapes",
    "evidence": "Dec 9 backtest, 102 large caps (S9 universe), Robinhood daily closes Mar 2017 to Dec 8, 2026, S9 rules with the SPY filter flipped: 573 trades on 146 signal days, 76% winners, +0.99% per trade over 3.2 days with the 8% stop, but same-window SPY also +0.99%: excess −0.00% (t≈0.0), −0.14% with same-day trades averaged (t≈−0.7); worst −17.0%. Ex-semiconductors −0.06%; 2017–21 +0.10%, 2022–26 −0.04%; RSI-2 under 10: +0.08% (t≈1.0). More than 10% below the 200-day: −1.05% vs SPY (101 trades, t≈−2.7). Control, SPY above its 200-day (S9 as written): +0.21% vs SPY (2,736 trades, t≈4.1) but +0.10% by day (t≈1.3). Biases: survivors, closes only, no costs, no earnings skip, 9 variants",
    "rules": "Not traded. Tested rule: S9 universe and filters (stock above its 200-day, top-half 126-day return, sector-confirmation filter, 2-day RSI under 5), but only on days SPY closes 0–10% below its 200-day; exit on the first close above the 5-day average, after 10 trading days, or a close 5% or 8% below entry",
+   "status": "Retired"
+  },
+  {
+   "id": "S24",
+   "name": "Santa Claus rally window",
+   "sleeve": "Active",
+   "hypothesis": "Stocks rise in the last 5 trading days of December and the first 2 of January, as tax selling ends, holiday cash arrives and pessimists are away; buying SPY, QQQ or IWM for that 7-day window should beat other weeks",
+   "evidence": "Stock Trader's Almanac via Nippani, Washer & Johnson (2015, Journal of Financial Planning): about 18 bp a day above other days in the S&P 500, data to Jan 2014. Dec 12 backtest, Robinhood daily closes, 19 year-ends from Dec 2007 to Jan 2026: SPY +0.69% per window (68% up, t≈1.3) vs +0.56% for the same last-5-plus-first-2 window in the other 11 months; QQQ +0.43% vs +0.72%; IWM +0.31% vs +0.60%. The Christmas-to-New-Year days alone: SPY +0.21% (47% up), IWM −0.22% (26% up). No ETF beat its own turn-of-month window",
+   "rules": "Not traded. Tested rule: buy at the close 6 trading days before year-end, sell at the close of the 2nd January trading day",
    "status": "Retired"
   }
  ],
