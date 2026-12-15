@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-14 10:32 PT",
+ "asof": "2026-12-15 10:33 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1831.03,
-  "cash": 50.0,
-  "equity": 1781.03
+  "total": 1808.26,
+  "cash": 141.63,
+  "equity": 1666.63
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1360.7162,
-   "value": 175.91,
+   "price": 1343.915,
+   "value": 173.74,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 430.26,
-   "value": 176.79,
+   "price": 418.3525,
+   "value": 171.9,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 354.035,
-   "value": 183.86,
+   "price": 352.63,
+   "value": 183.13,
    "cost": 180.0
   },
   {
@@ -47,8 +47,8 @@
    "plan": "Idle cash above the $50 floor",
    "shares": 2.547251,
    "avg": 100.48,
-   "price": 100.555,
-   "value": 256.14,
+   "price": 100.565,
+   "value": 256.16,
    "cost": 255.95
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 432.03,
-   "value": 131.1,
+   "price": 421.965,
+   "value": 128.04,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 411.5,
-   "value": 161.24,
+   "price": 403.97,
+   "value": 158.29,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 659.14,
-   "value": 171.21,
+   "price": 642.13,
+   "value": 166.79,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 253.54,
-   "value": 168.22,
+   "price": 253.585,
+   "value": 168.25,
    "cost": 170.0
   },
   {
@@ -102,19 +102,8 @@
    "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
    "shares": 0.280269,
    "avg": 356.8,
-   "price": 367.87,
-   "value": 103.1,
-   "cost": 100.0
-  },
-  {
-   "ticker": "ACN",
-   "strategy": "S5",
-   "sleeve": "Active",
-   "plan": "Stop: close ≤ $232.77; exit at the Dec 16 close",
-   "shares": 0.403835,
-   "avg": 247.63,
-   "price": 233.435,
-   "value": 94.27,
+   "price": 360.39,
+   "value": 101.01,
    "cost": 100.0
   },
   {
@@ -124,8 +113,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 39.86,
-   "value": 159.44,
+   "price": 39.83,
+   "value": 159.32,
    "cost": 165.5
   }
  ],
@@ -336,6 +325,15 @@
    "pnl": 4.72,
    "pnl_text": "+$4.72 (+4.7%)",
    "rules": "Yes"
+  },
+  {
+   "ticker": "ACN",
+   "strategy": "S5",
+   "opened": "2026-12-03",
+   "closed": "2026-12-15",
+   "pnl": -8.37,
+   "pnl_text": "−$8.37 (−8.4%)",
+   "rules": "Yes, but the loss ran past the ~$6 planned: at the 9:52 ET morning run ACN was already $227.73, below the stop, and that run left it for the pre-close check. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027"
   }
  ],
  "strategies": [
@@ -1367,10 +1365,10 @@
    "stop": "Close ≤ $232.77 (−6%), daily check",
    "target": "Sell at the Dec 16 close (last close before the report)",
    "risk": "~$6 to stop",
-   "exit": "Open",
-   "pnl_text": "Open",
-   "pnl": null,
-   "rules": "Yes",
+   "exit": "$226.911, Dec 15 12:48 ET (S5 stop exit: live $226.61 at the midday check was below the $232.77 stop, −3.1% on the day, with CTSH and IBM also lower; fractional market sell, midday run; proceeds $91.63 left in cash for the pre-close run). Sold one day before its scheduled Dec 16 exit",
+   "pnl_text": "−$8.37 (−8.4%)",
+   "pnl": -8.37,
+   "rules": "Yes, but the loss ran past the ~$6 planned: at the 9:52 ET morning run ACN was already $227.73, below the stop, and that run left it for the pre-close check. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027",
    "amount": 100,
    "kind": "buy"
   },
