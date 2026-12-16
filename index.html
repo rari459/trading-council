@@ -223,7 +223,7 @@ const GH='https://github.com/rari459/trading-council';const issue=t=>GH+'/issues
 function render(){
   const P=D.positions,C=D.closed;
   const cash=D.account.cash,val=P.reduce((a,p)=>a+p.value,0),tot=val+cash;
-  const lt=P.filter(p=>p.sleeve==='Long-term'),ac=P.filter(p=>p.sleeve==='Active'),sg=P.filter(p=>p.ticker==='SGOV');
+  const lt=P.filter(p=>p.sleeve==='Long-term'),ac=P.filter(p=>p.sleeve!=='Long-term'&&p.ticker!=='SGOV'),sg=P.filter(p=>p.ticker==='SGOV');
   const sum=a=>a.reduce((x,p)=>x+p.value,0),un=a=>a.reduce((x,p)=>x+p.value-p.cost,0);
   const inv=(sum(lt)+sum(ac))/tot;
   const real=C.reduce((a,c)=>a+c.pnl,0),wins=C.filter(c=>c.pnl>0).length;
@@ -234,7 +234,7 @@ function render(){
   const figs=[[money(tot),'Account value',`${money(cash)} cash`],[Math.round(inv*1000)/10+'%','Invested','target 80–95%'],[money(real,1),'Realized P&L',`${C.length} closed trades`,real],[wins+' / '+C.length,'Winners','closed trades'],[money(ltU+un(ac),1),'Unrealized P&L',`long-term ${money(ltU,1)}`,ltU+un(ac)]];
   $('#figs').innerHTML=figs.map(f=>`<div class="fig1"><div class="v ${f[3]<0?'neg':''}">${esc(f[0])}</div><div class="k">${esc(f[1])}</div><div class="s">${esc(f[2])}</div></div>`).join('');
   // allocation
-  const parts=[['Long-term (S2)',sum(lt),'var(--ink)'],['Active (S5)',sum(ac),'var(--red)'],['SGOV parking',sum(sg),'color-mix(in srgb,var(--ink) 30%,var(--bg))'],['Cash',cash,'var(--line)']];
+  const parts=[['Long-term (S2)',sum(lt),'var(--ink)'],['Active',sum(ac),'var(--red)'],['SGOV parking',sum(sg),'color-mix(in srgb,var(--ink) 30%,var(--bg))'],['Cash',cash,'var(--line)']];
   $('#alloc').innerHTML=parts.map(p=>`<div title="${esc(p[0])}" style="width:${p[1]/tot*100}%;background:${p[2]}"></div>`).join('');
   $('#allockey').innerHTML=parts.map(p=>`<span><i style="background:${p[2]}"></i>${esc(p[0])} <b>${money(p[1])}</b> · ${Math.round(p[1]/tot*100)}%</span>`).join('');
   // strategy bars

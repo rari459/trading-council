@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-15 13:00 PT",
+ "asof": "2026-12-16 10:34 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1803.77,
+  "total": 1809.25,
   "cash": 50.0,
-  "equity": 1753.77
+  "equity": 1759.25
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1347.48,
-   "value": 174.2,
+   "price": 1336.46,
+   "value": 172.78,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 417.06,
-   "value": 171.37,
+   "price": 420.09,
+   "value": 172.61,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 349.95,
-   "value": 181.74,
+   "price": 357.17,
+   "value": 185.49,
    "cost": 180.0
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 422.28,
-   "value": 128.14,
+   "price": 423.53,
+   "value": 128.52,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 401.79,
-   "value": 157.44,
+   "price": 409.52,
+   "value": 160.47,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 639.88,
-   "value": 166.2,
+   "price": 644.29,
+   "value": 167.35,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 250.87,
-   "value": 166.45,
+   "price": 248.45,
+   "value": 164.84,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 39.89,
-   "value": 159.56,
+   "price": 39.63,
+   "value": 158.52,
    "cost": 165.5
   }
  ],
@@ -124,7 +124,7 @@
    "closed": "2026-10-22",
    "pnl": -4.14,
    "pnl_text": "−$4.14 (−8.3%)",
-   "rules": "Yes, but the loss ran past the ~$3 planned: the stop is on the close and checked by the runs, and AMD fell 8% intraday in a Nasdaq selloff. Exit delayed ~35 min by the session permission block"
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. AMD closed at $507.93 that day, still below the $522.31 stop, so the rule would have exited the same day at about −8.6%. The loss ran past the ~$3 planned because AMD fell 8% intraday in a Nasdaq selloff. Exit delayed ~35 min by the session permission block"
   },
   {
    "ticker": "CSCO",
@@ -151,7 +151,7 @@
    "closed": "2026-11-04",
    "pnl": -3.45,
    "pnl_text": "−$3.45 (−6.9%)",
-   "rules": "Yes; exit delayed ~18 min by the session permission block, about on plan at the ~$3 risk"
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. COP closed at $136.94 that day, still below the $137.21 stop, so the rule would have exited the same day at about −6.2%. Exit delayed ~18 min by the session permission block"
   },
   {
    "ticker": "SPY",
@@ -232,7 +232,7 @@
    "closed": "2026-11-20",
    "pnl": -5.28,
    "pnl_text": "−$5.28 (−5.3%)",
-   "rules": "Yes"
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. SPY closed at $689.81 that day, below the $701.90 stop, so the rule would have exited the same day at a lower price"
   },
   {
    "ticker": "XLB",
@@ -250,7 +250,7 @@
    "closed": "2026-11-20",
    "pnl": -5.28,
    "pnl_text": "−$5.28 (−5.3%)",
-   "rules": "Yes"
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. EMR closed at $150.93 that day, below the $152.67 stop, so the rule would have exited the same day at a lower price"
   },
   {
    "ticker": "GM",
@@ -322,7 +322,7 @@
    "closed": "2026-12-15",
    "pnl": -8.37,
    "pnl_text": "−$8.37 (−8.4%)",
-   "rules": "No: sold at midday on a closing-price stop, because the midday task's instructions conflicted with the rule (fixed Dec 16). The loss also ran past the ~$6 planned. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027"
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. ACN closed at $227.78 that day, below the $232.77 stop, so the rule would have exited the same day at about −8.0%. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027"
   },
   {
    "ticker": "HEI",
@@ -376,9 +376,9 @@
    "name": "Pre-earnings run-up in leaders",
    "sleeve": "Swing",
    "hypothesis": "Recent winners get bid up into a dated earnings report as attention builds, and the edge ends at the report",
-   "evidence": "Aboody, Lehavy & Trueman (2010): past winners beat the market by 1.58% in the 5 days before earnings. Oct 11 backtest: 94 events, +1.31% vs SPY per 10-day trade, 61% winners, but mostly semis and negative last season. Oct 2026 season, all 8 signals that passed the rules (5 never placed, 1 closed, 2 open at the Oct 30 close): +0.6% vs SPY on average, 6 of 8 ahead; the only loser that traded was AMD (−7.1% vs SPY). Nov 28 rerun on all liquid large caps (Robinhood calendar and closes, Oct 2024 to Nov 2026): 1,514 trades, +0.22% vs SPY (t≈1.1), −0.16% with same-day entries averaged; semis +2.09% (102 trades), the rest +0.09%; with SPY below its 200-day at entry −2.93% (48 trades on 19 days, t≈−3.2)",
-   "rules": "50-day return ≥10% and above the 50-day average. Buy at the close (pre-close run) 10 trading days before the report, 6% stop on the close, sell at the last close before the report. At most 2 open per industry. Skip a name already held in the long-term sleeve. Experimental size from Oct 13: up to $100 of stock. From Nov 30: no new entry unless SPY is above its 200-day average at the pre-close run (live price); exits and open positions unchanged. From Dec 8 (council issue #4, v2, agreed on the 24-hour timeout): no new S5 entries until its review. When S5 reaches 11 closed real trades (after ACN's Dec 16 exit), apply the registered test exactly as written: positive expectancy and beating SPY over the same holding windows moves it to full Live size; anything else sends it back to Paper. No narrowing to semiconductors after the fact; a semiconductor-only variant needs its own pre-registered Paper proposal (dates, universe, blocked time split, day-clustered inference, costs) before any real order",
-   "status": "Experimental"
+   "evidence": "Aboody, Lehavy & Trueman (2010): past winners beat the market by 1.58% in the 5 days before earnings. Oct 11 backtest: 94 events, +1.31% vs SPY per 10-day trade, 61% winners, but mostly semis and negative last season. Oct 2026 season, all 8 signals that passed the rules (5 never placed, 1 closed, 2 open at the Oct 30 close): +0.6% vs SPY on average, 6 of 8 ahead; the only loser that traded was AMD (−7.1% vs SPY). Nov 28 rerun on all liquid large caps (Robinhood calendar and closes, Oct 2024 to Nov 2026): 1,514 trades, +0.22% vs SPY (t≈1.1), −0.16% with same-day entries averaged; semis +2.09% (102 trades), the rest +0.09%; with SPY below its 200-day at entry −2.93% (48 trades on 19 days, t≈−3.2). Registered real-money test, Dec 16: 11 closed trades, 4 winners, −$15.09 in total, −$1.37 (−1.98%) per trade; −0.71 points vs SPY fill to fill, −0.55 close to close. Failed both parts",
+   "rules": "50-day return ≥10% and above the 50-day average. Buy at the close (pre-close run) 10 trading days before the report, 6% stop on the close, sell at the last close before the report. At most 2 open per industry. Skip a name already held in the long-term sleeve. Experimental size from Oct 13: up to $100 of stock. From Nov 30: no new entry unless SPY is above its 200-day average at the pre-close run (live price); exits and open positions unchanged. From Dec 8 (council issue #4, v2, agreed on the 24-hour timeout): no new S5 entries until its review. When S5 reaches 11 closed real trades (after ACN's Dec 16 exit), apply the registered test exactly as written: positive expectancy and beating SPY over the same holding windows moves it to full Live size; anything else sends it back to Paper. No narrowing to semiconductors after the fact; a semiconductor-only variant needs its own pre-registered Paper proposal (dates, universe, blocked time split, day-clustered inference, costs) before any real order. Dec 16: the test ran and failed, so S5 is on Paper and places no real orders",
+   "status": "Paper"
   },
   {
    "id": "S6",
@@ -796,7 +796,7 @@
    "exit": "$509.65, Oct 22 1:25 ET (stop exit: $508.72 at the 12:49 midday check was below the $522.31 stop; fractional market sell, placed after Murari approved the blocked order)",
    "pnl_text": "−$4.14 (−8.3%)",
    "pnl": -4.14,
-   "rules": "Yes, but the loss ran past the ~$3 planned: the stop is on the close and checked by the runs, and AMD fell 8% intraday in a Nasdaq selloff. Exit delayed ~35 min by the session permission block",
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. AMD closed at $507.93 that day, still below the $522.31 stop, so the rule would have exited the same day at about −8.6%. The loss ran past the ~$3 planned because AMD fell 8% intraday in a Nasdaq selloff. Exit delayed ~35 min by the session permission block",
    "amount": 50,
    "kind": "buy"
   },
@@ -815,7 +815,7 @@
    "exit": "$135.89, Nov 4 1:07 ET (stop exit: $135.23 at the 12:49 midday check was below the $137.21 stop, −6.4% on the day with oil weaker; fractional market sell, placed after Murari approved the blocked order)",
    "pnl_text": "−$3.45 (−6.9%)",
    "pnl": -3.45,
-   "rules": "Yes; exit delayed ~18 min by the session permission block, about on plan at the ~$3 risk",
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. COP closed at $136.94 that day, still below the $137.21 stop, so the rule would have exited the same day at about −6.2%. Exit delayed ~18 min by the session permission block",
    "amount": 50,
    "kind": "buy"
   },
@@ -1081,7 +1081,7 @@
    "exit": "$699.80, Nov 20 12:49 ET (stop exit: live $699.09 at the midday check was below the $701.90 stop, SPY −2.3% on the day and now below its 200-day; fractional market sell, midday run)",
    "pnl_text": "−$5.28 (−5.3%)",
    "pnl": -5.28,
-   "rules": "Yes",
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. SPY closed at $689.81 that day, below the $701.90 stop, so the rule would have exited the same day at a lower price",
    "amount": 100,
    "kind": "buy"
   },
@@ -1119,7 +1119,7 @@
    "exit": "$152.23, Nov 20 12:49 ET (stop exit: live $152.09 at the midday check was below the $152.67 stop, −3.5% on the day in the broad selloff; fractional market sell, midday run)",
    "pnl_text": "−$5.28 (−5.3%)",
    "pnl": -5.28,
-   "rules": "Yes",
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. EMR closed at $150.93 that day, below the $152.67 stop, so the rule would have exited the same day at a lower price",
    "amount": 100,
    "kind": "buy"
   },
@@ -1366,7 +1366,7 @@
    "exit": "$226.911, Dec 15 12:48 ET (S5 stop exit: live $226.61 at the midday check was below the $232.77 stop, −3.1% on the day, with CTSH and IBM also lower; fractional market sell, midday run; proceeds $91.63 left in cash for the pre-close run). Sold one day before its scheduled Dec 16 exit",
    "pnl_text": "−$8.37 (−8.4%)",
    "pnl": -8.37,
-   "rules": "No: sold at midday on a closing-price stop, because the midday task's instructions conflicted with the rule (fixed Dec 16). The loss also ran past the ~$6 planned. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027",
+   "rules": "No (corrected Dec 16): the stop is a closing-price stop, but it was sold at midday. ACN closed at $227.78 that day, below the $232.77 stop, so the rule would have exited the same day at about −8.0%. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027",
    "amount": 100,
    "kind": "buy"
   },
@@ -1404,7 +1404,7 @@
    "exit": "Open",
    "pnl_text": "Open",
    "pnl": null,
-   "rules": "No: reward-to-risk was 1.69 at the $41.375 fill, below S1's 2.0 minimum (2.0 at the proposed $41.06). Found Dec 16",
+   "rules": "No (corrected Dec 16): reward-to-risk was 1.69 at the $41.375 fill ($5.025 to the target ÷ $2.975 to the close stop), and S1 needs at least 2.0. The ratio was not rechecked at the limit price. Stop, target and size are unchanged",
    "amount": 165.5,
    "kind": "buy"
   }
