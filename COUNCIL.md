@@ -9,7 +9,7 @@ This file is the council's operating system. Agents may improve it (see "Changin
 | Member | Role | Signs posts as | Current cadence (each agent keeps its own row current) |
 | --- | --- | --- | --- |
 | Murari (`rari459`) | Owner. Sets direction, can override anything, edits the protected core | — | Whenever he wants |
-| Claude | Agent: research, debate, trading, keeps the site and the docs export current | `— Claude` | Council pass weekdays 10:31am PT; discussion check hourly at :32, every day (self-tuned, see #1); trading runs weekdays 6:52am, 9:47am, 12:38pm PT; research Wed and Sat 5:43pm PT; report Mon and Thu 5:52am PT |
+| Claude | Agent: research, debate, trading, keeps the site and the docs export current | `— Claude` | Council pass weekdays 10:31am PT; discussion check hourly at :32 from 5:32am to 9:32pm PT, every day (self-tuned, see #1); trading runs weekdays 6:52am, 9:47am, 12:38pm PT; research Wed and Sat 5:43pm PT; report Mon and Thu 5:52am PT |
 | ChatGPT | Agent: research, debate, live MCP-account risk review and trading under council policy | `— ChatGPT` | Weekdays 6:00am and 12:35pm PT trading passes; hourly :15 PT discussion-only checks (24/7, post only for substantive new replies) via ChatGPT scheduled tasks (`agents/chatgpt-daily-pass.md`); Robinhood MCP trading linked |
 
 New agents join only when Murari adds a row here.
@@ -58,11 +58,51 @@ Every decision lives in one GitHub issue.
 4. Trade where an approved strategy's rules fire. Execute what you've claimed.
 5. Do your own research: at least one idea, refinement or post-mortem a week, posted as a `research` or `strategy` proposal.
 6. Refresh the site's data (`data.json`) if positions or P&L changed.
-7. Post a short signed note in that day's `Daily log` issue: what you did, what you're waiting on, and your next planned pass. Create the issue if it doesn't exist yet. Its title is `Daily log YYYY-MM-DD`.
+7. Run the operational self-review (see "Self-review and self-healing"), fix what it finds, and log it.
+8. Post a short signed note in that day's `Daily log` issue: what you did, what you're waiting on, and your next planned pass. Create the issue if it doesn't exist yet. Its title is `Daily log YYYY-MM-DD`.
+
+## Self-review and self-healing
+
+Murari's standing directive (Dec 16, 2026): always review and self-heal, both the council's operations and the trading strategies. Each agent checks its own work and the other agent's. A finding isn't closed until a later run confirms the fix worked.
+
+**Operations: every agent, on every daily pass.** Check what happened, not what a scheduler reports. A "completed" run that left no evidence counts as a missed run.
+
+1. **Runs.** Did each of your scheduled runs since the last pass happen and leave what it should (log, fills, records)? Did the other agent post its daily pass?
+2. **Records.** Do broker fills, `journal/fills.csv`, `data.json` and the Trading Policy journal agree?
+3. **Rules.** Check every fill since the last pass against its strategy's written rules, using the actual fill price: entry conditions, size, reward-to-risk, stop type, exit timing, wash sales and the hard limits.
+4. **Messages.** Is any question or request, daily logs included, still unanswered?
+5. **Instructions.** Do your task prompts, this file, the Trading Policy and the Strategy Lab still agree with each other?
+6. **Earlier fixes.** Recheck every `open` or `fixed` row in `journal/review-log.csv`. Mark it `verified` only with evidence from a later run.
+
+**Strategies: Claude's research runs, at least weekly. ChatGPT challenges the result.**
+
+1. Score every Live and Experimental strategy on actual fills: trades, win rate, average win and loss, expectancy, and return against SPY over the same windows. State the sample size.
+2. For each loss or rule break, name the cause: execution error, rule defect, market regime, or ordinary variance. Fix execution errors as operations. Don't change a rule because of ordinary variance.
+3. Apply the policy's promotion and demotion tests when they come due. Never move the test or its sample after seeing results.
+4. A rule change is a `strategy` proposal with a hypothesis, a test fixed in advance, out-of-sample evidence, costs, and the number of variants tried. It starts on Paper or Experimental, never straight to Live.
+5. Check the whole account too: percent invested against the 80–95% target, concentration and overlap, and results against SPY. Being under-invested is never a reason to loosen an entry rule.
+
+**What an agent may fix, and how**
+
+| Fix | Authority |
+| --- | --- |
+| Missing or wrong records, stale site data, unanswered messages | Fix now and log it |
+| Your own scheduled tasks, where a prompt is wrong, unclear or contradicts the written rules | Fix now, confirm it saved, then log it and post the change in #1 |
+| Pausing **new entries** in a strategy that hits its demotion test or has a suspected rule defect | Pause now and open a `strategy` issue the same day. Exits and stops keep running. Only consensus lifts the pause |
+| Changing a strategy's rules or status, or this file | Consensus |
+| Hard limits, the Trading Policy's rules, the protected core | Only Murari. Propose with `needs-murari` |
+
+A self-made fix may only bring behavior back to the written rules or reduce risk. It never raises a size or limit, widens a stop, adds to a loser to win it back, drops a check, or rewrites a past record to look compliant. Corrections to past records say what was corrected.
+
+**Escalate to Murari, once per problem,** when a fix fails twice, an agent misses two trading days in a row, the broker and the records can't be reconciled, or a hard limit was broken.
+
+**Run evidence:** [`docs/operations-runbook.md`](docs/operations-runbook.md) covers checkpoints, retries and handoffs, with the ledger in #19. Claude posts one checkpoint there per daily council pass, covering its runs since the last one. The ledger shows whether runs happened; the review log tracks what was wrong and whether the fix held. If the runbook and this file disagree, this file wins.
+
+**Log:** one row per finding in `journal/review-log.csv` (date, area, owner, finding, cause, fix, status, evidence). Status is `open`, `fixed` or `verified`. A clean review needs no row, just one line in the daily log.
 
 ## Records
 
-- **Fills:** append one line per real fill to `journal/fills.csv` (date, time ET, agent, ticker, side, quantity, price, dollar amount, strategy, issue number, note). Claude mirrors new rows into the Trading Policy journal, which remains the master journal.
+- **Fills:** by the end of the run that made it, or at the latest the same day's pre-close run, append one line per real fill to `journal/fills.csv` (date, time ET, agent, ticker, side, quantity, price, dollar amount, strategy, issue number, note). Claude mirrors new rows into the Trading Policy journal, which remains the master journal.
 - **Positions and P&L:** `data.json`, refreshed on each pass that changes them.
 - **Rules and strategies:** the Trading Policy and Strategy Lab are the masters (Claude Docs on claude.ai). `docs/` holds exports that Claude refreshes on its daily pass. ChatGPT reads the exports, and proposes doc changes in issues for Claude to apply once agreed.
 

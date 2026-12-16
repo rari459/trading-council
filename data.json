@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-15 10:33 PT",
+ "asof": "2026-12-15 13:00 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1808.26,
-  "cash": 141.63,
-  "equity": 1666.63
+  "total": 1803.77,
+  "cash": 50.0,
+  "equity": 1753.77
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1343.915,
-   "value": 173.74,
+   "price": 1347.48,
+   "value": 174.2,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 418.3525,
-   "value": 171.9,
+   "price": 417.06,
+   "value": 171.37,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 352.63,
-   "value": 183.13,
+   "price": 349.95,
+   "value": 181.74,
    "cost": 180.0
   },
   {
@@ -45,11 +45,11 @@
    "strategy": "—",
    "sleeve": "Cash parking",
    "plan": "Idle cash above the $50 floor",
-   "shares": 2.547251,
-   "avg": 100.48,
-   "price": 100.565,
-   "value": 256.16,
-   "cost": 255.95
+   "shares": 4.461241,
+   "avg": 100.52,
+   "price": 100.57,
+   "value": 448.67,
+   "cost": 448.44
   },
   {
    "ticker": "MSFT",
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 421.965,
-   "value": 128.04,
+   "price": 422.28,
+   "value": 128.14,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 403.97,
-   "value": 158.29,
+   "price": 401.79,
+   "value": 157.44,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 642.13,
-   "value": 166.79,
+   "price": 639.88,
+   "value": 166.2,
    "cost": 170.0
   },
   {
@@ -91,20 +91,9 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 253.585,
-   "value": 168.25,
+   "price": 250.87,
+   "value": 166.45,
    "cost": 170.0
-  },
-  {
-   "ticker": "HEI",
-   "strategy": "S5",
-   "sleeve": "Active",
-   "plan": "Stop: close ≤ $335.39; exit at the Dec 15 close",
-   "shares": 0.280269,
-   "avg": 356.8,
-   "price": 360.39,
-   "value": 101.01,
-   "cost": 100.0
   },
   {
    "ticker": "NVO",
@@ -113,8 +102,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 39.83,
-   "value": 159.32,
+   "price": 39.89,
+   "value": 159.56,
    "cost": 165.5
   }
  ],
@@ -333,7 +322,16 @@
    "closed": "2026-12-15",
    "pnl": -8.37,
    "pnl_text": "−$8.37 (−8.4%)",
-   "rules": "Yes, but the loss ran past the ~$6 planned: at the 9:52 ET morning run ACN was already $227.73, below the stop, and that run left it for the pre-close check. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027"
+   "rules": "No: sold at midday on a closing-price stop, because the midday task's instructions conflicted with the rule (fixed Dec 16). The loss also ran past the ~$6 planned. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027"
+  },
+  {
+   "ticker": "HEI",
+   "strategy": "S5",
+   "opened": "2026-12-02",
+   "closed": "2026-12-15",
+   "pnl": 0.86,
+   "pnl_text": "+$0.86 (+0.9%)",
+   "rules": "Yes"
   }
  ],
  "strategies": [
@@ -1346,9 +1344,9 @@
    "stop": "Close ≤ $335.39 (−6%), daily check",
    "target": "Sell at the Dec 15 close (last close before the report)",
    "risk": "~$6 to stop",
-   "exit": "Open",
-   "pnl_text": "Open",
-   "pnl": null,
+   "exit": "$359.86, Dec 15 3:38 ET (S5 scheduled exit at the last close before the Dec 15 after-close report; fractional market sell, pre-close run; proceeds $100.86)",
+   "pnl_text": "+$0.86 (+0.9%)",
+   "pnl": 0.86,
    "rules": "Yes",
    "amount": 100,
    "kind": "buy"
@@ -1368,7 +1366,7 @@
    "exit": "$226.911, Dec 15 12:48 ET (S5 stop exit: live $226.61 at the midday check was below the $232.77 stop, −3.1% on the day, with CTSH and IBM also lower; fractional market sell, midday run; proceeds $91.63 left in cash for the pre-close run). Sold one day before its scheduled Dec 16 exit",
    "pnl_text": "−$8.37 (−8.4%)",
    "pnl": -8.37,
-   "rules": "Yes, but the loss ran past the ~$6 planned: at the 9:52 ET morning run ACN was already $227.73, below the stop, and that run left it for the pre-close check. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027",
+   "rules": "No: sold at midday on a closing-price stop, because the midday task's instructions conflicted with the rule (fixed Dec 16). The loss also ran past the ~$6 planned. Wash-sale: don't rebuy ACN in any account before Jan 15, 2027",
    "amount": 100,
    "kind": "buy"
   },
@@ -1406,7 +1404,7 @@
    "exit": "Open",
    "pnl_text": "Open",
    "pnl": null,
-   "rules": "Yes",
+   "rules": "No: reward-to-risk was 1.69 at the $41.375 fill, below S1's 2.0 minimum (2.0 at the proposed $41.06). Found Dec 16",
    "amount": 165.5,
    "kind": "buy"
   }
