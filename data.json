@@ -1,10 +1,10 @@
 {
- "asof": "2026-12-16 10:34 PT",
+ "asof": "2026-12-17 10:34 PT",
  "account": {
   "name": "Agentic (Robinhood)",
-  "total": 1809.25,
+  "total": 1838.28,
   "cash": 50.0,
-  "equity": 1759.25
+  "equity": 1788.28
  },
  "positions": [
   {
@@ -14,8 +14,8 @@
    "plan": "Thesis review at ~$922; Q4 early Feb",
    "shares": 0.129278,
    "avg": 1229.91,
-   "price": 1336.46,
-   "value": 172.78,
+   "price": 1324.75,
+   "value": 171.26,
    "cost": 159.0
   },
   {
@@ -25,8 +25,8 @@
    "plan": "Thesis review at ~$296; next report late Jan",
    "shares": 0.410893,
    "avg": 394.26,
-   "price": 420.09,
-   "value": 172.61,
+   "price": 422.36,
+   "value": 173.54,
    "cost": 162.0
   },
   {
@@ -36,8 +36,8 @@
    "plan": "Thesis review at ~$260; FQ4 beat (rev +97%, AI semis $22.3B, Q1 AI guide $26.0B); next report Mar 3 (tentative)",
    "shares": 0.51932,
    "avg": 346.61,
-   "price": 357.17,
-   "value": 185.49,
+   "price": 384.95,
+   "value": 199.91,
    "cost": 180.0
   },
   {
@@ -47,8 +47,8 @@
    "plan": "Idle cash above the $50 floor",
    "shares": 4.461241,
    "avg": 100.52,
-   "price": 100.57,
-   "value": 448.67,
+   "price": 100.58,
+   "value": 448.71,
    "cost": 448.44
   },
   {
@@ -58,8 +58,8 @@
    "plan": "Thesis review at ~$395; next report late Jan",
    "shares": 0.303445,
    "avg": 527.28,
-   "price": 423.53,
-   "value": 128.52,
+   "price": 441.1,
+   "value": 133.85,
    "cost": 160.0
   },
   {
@@ -69,8 +69,8 @@
    "plan": "Thesis review at ~$325; Q4 late Jan",
    "shares": 0.39184,
    "avg": 433.85,
-   "price": 409.52,
-   "value": 160.47,
+   "price": 410.63,
+   "value": 160.9,
    "cost": 170.0
   },
   {
@@ -80,8 +80,8 @@
    "plan": "Thesis review at ~$491; Q4 Jan 28 (tentative)",
    "shares": 0.259744,
    "avg": 654.49,
-   "price": 644.29,
-   "value": 167.35,
+   "price": 644.75,
+   "value": 167.47,
    "cost": 170.0
   },
   {
@@ -91,8 +91,8 @@
    "plan": "Thesis review at ~$192 of blended cost; both tranches in; Q4 Feb 4 (tentative)",
    "shares": 0.663478,
    "avg": 256.23,
-   "price": 248.45,
-   "value": 164.84,
+   "price": 259.3,
+   "value": 172.04,
    "cost": 170.0
   },
   {
@@ -102,8 +102,8 @@
    "plan": "Stop: close ≤ $38.40 (GTC stop $36.90 resting); target $46.40; time stop Jan 8, 2027 or 3 trading days after the FDA decision",
    "shares": 4,
    "avg": 41.38,
-   "price": 39.63,
-   "value": 158.52,
+   "price": 40.15,
+   "value": 160.6,
    "cost": 165.5
   }
  ],
@@ -549,6 +549,15 @@
    "hypothesis": "Stocks rise in the last 5 trading days of December and the first 2 of January, as tax selling ends, holiday cash arrives and pessimists are away; buying SPY, QQQ or IWM for that 7-day window should beat other weeks",
    "evidence": "Stock Trader's Almanac via Nippani, Washer & Johnson (2015, Journal of Financial Planning): about 18 bp a day above other days in the S&P 500, data to Jan 2014. Dec 12 backtest, Robinhood daily closes, 19 year-ends from Dec 2007 to Jan 2026: SPY +0.69% per window (68% up, t≈1.3) vs +0.56% for the same last-5-plus-first-2 window in the other 11 months; QQQ +0.43% vs +0.72%; IWM +0.31% vs +0.60%. The Christmas-to-New-Year days alone: SPY +0.21% (47% up), IWM −0.22% (26% up). No ETF beat its own turn-of-month window",
    "rules": "Not traded. Tested rule: buy at the close 6 trading days before year-end, sell at the close of the 2nd January trading day",
+   "status": "Retired"
+  },
+  {
+   "id": "S25",
+   "name": "Cross-asset trend (GLD, DBC, TLT, IEF, UUP and stock ETFs)",
+   "sleeve": "Active",
+   "hypothesis": "Asset classes trend for months because investors react slowly and flows chase returns; holding the ETFs above their 10-month average, including gold, bonds, commodities and the dollar, should keep the idle active sleeve working when SPY is below its 200-day",
+   "evidence": "Faber (2007, updated 2013 and 2018): the 10-month rule cut volatility and drawdown. Huang, Li, Wang & Zhou (2020): only weak evidence that past returns predict next-month returns (47 of 55 assets not significant). Dec 16 backtest, 8 ETFs, Robinhood monthly closes, Mar 2007 to Nov 2026 (237 months), price only: 3.4% a year vs SPY 8.7%, worst drawdown −7.1% vs −52.2%, beat SPY in 37% of months. The defensive five alone in the 51 months after SPY closed below its own 10-month average: 0.6% a year vs SPY 7.2%. No ETF did significantly better above its average than below it (largest t≈1.1). Biases: no bond or cash income counted, no costs, about 13 variants",
+   "rules": "Not traded. Tested rule: at each month-end hold each ETF that closes above its 10-month average, equal weight, cash otherwise",
    "status": "Retired"
   }
  ],
