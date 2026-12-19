@@ -40,7 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 class TestManifestValid(unittest.TestCase):
     def test_neuros_validate_json_passes(self) -> None:
         result = subprocess.run(
-            ["/opt/neuros/venv/bin/neuros", "validate", "--json"],
+            [sys.executable, "-m", "neuros.cli", "validate", "--json"],
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
@@ -51,7 +51,7 @@ class TestManifestValid(unittest.TestCase):
 
     def test_manifest_has_all_four_workflows(self) -> None:
         result = subprocess.run(
-            ["/opt/neuros/venv/bin/neuros", "validate", "--json"],
+            [sys.executable, "-m", "neuros.cli", "validate", "--json"],
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
@@ -68,7 +68,7 @@ class TestManifestValid(unittest.TestCase):
 
     def test_all_workflows_are_level_2(self) -> None:
         result = subprocess.run(
-            ["/opt/neuros/venv/bin/neuros", "validate", "--json"],
+            [sys.executable, "-m", "neuros.cli", "validate", "--json"],
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
