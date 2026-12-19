@@ -1,0 +1,47 @@
+neuros: "0.1"
+name: trading-council
+goal: Read-only repeatable workflows for council-pass, reconciliation, strategy reporting, and exit coverage
+inherit:
+  - global
+
+agents:
+  analyst:
+    runtime: claude-code
+
+workflows:
+  reconciliation-audit:
+    run: python run.py reconciliation-audit
+    entrypoint: workflows.reconciliation_audit:run_reconciliation_audit
+    level: 2
+    schedule: "45 * * * *"
+    timezone: "America/Los_Angeles"
+    on_missed: skip
+
+  daily-council-pass:
+    run: python run.py daily-council-pass
+    entrypoint: workflows.daily_council_pass:run_daily_council_pass
+    level: 2
+    schedule: "31 10 * * 1-5"
+    timezone: "America/Los_Angeles"
+    on_missed: skip
+
+  twice-weekly-report:
+    run: python run.py twice-weekly-report
+    entrypoint: workflows.twice_weekly_report:run_twice_weekly_report
+    level: 2
+    schedule: "52 5 * * 1,4"
+    timezone: "America/Los_Angeles"
+    on_missed: skip
+
+  exit-coverage-check:
+    run: python run.py exit-coverage-check
+    entrypoint: workflows.exit_coverage_check:run_exit_coverage_check
+    level: 2
+    schedule: "50 12 * * 1-5"
+    timezone: "America/Los_Angeles"
+    on_missed: skip
+
+limits:
+  max_parallel_agents: 1
+  max_review_rounds: 2
+  max_tokens_per_run: 50000
