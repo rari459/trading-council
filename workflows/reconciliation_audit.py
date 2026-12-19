@@ -10,21 +10,11 @@ Domain logic lives in src/reconciler.py and src/policy.py — no neuros imports 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 import neuros
 from src.reconciler import Reconciler, ReconciliationReport
-from src.policy import PolicyEngine, AccountState, Sleeve
-
-
-def _load_account_state(data_json_path: str, fills_csv_path: str) -> dict[str, Any]:
-    import json, csv
-    with open(data_json_path, encoding="utf-8") as f:
-        data = json.load(f)
-    with open(fills_csv_path, encoding="utf-8", newline="") as f:
-        fills = list(csv.DictReader(f))
-    return {"data": data, "fills": fills}
+from workflows._position_helpers import total_active_risk_usd
 
 
 def _run_reconcile(data_json_path: str, fills_csv_path: str, review_log_path: str) -> dict[str, Any]:
@@ -50,10 +40,7 @@ def _check_hard_limits(data_json_path: str) -> dict[str, Any]:
         data = json.load(f)
 
     positions = data.get("positions", [])
-    total_active_risk = sum(
-        float(p.get("risk_usd", 0)) for p in positions
-        if str(p.get("sleeve", "")).lower() == "active"
-    )
+    total_active_risk = total_active_risk_usd(positions)
     kill_switch_balance = float(data.get("account", {}).get("equity", 9999))
 
     from src.policy import KILL_SWITCH_STOP_TRADING_USD, KILL_SWITCH_HALF_SIZE_USD, MAX_ACCOUNT_ACTIVE_RISK_USD

@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any
 
 import neuros
-from src.policy import PolicyEngine, AccountState, Sleeve, InstrumentType, KillSwitchLevel
+from workflows._position_helpers import total_active_risk_usd
 
 
 def _load_positions(data_json_path: str) -> dict[str, Any]:
@@ -44,10 +44,7 @@ def _policy_check(positions_data: dict[str, Any]) -> dict[str, Any]:
     account = positions_data.get("account", {})
     equity = float(account.get("equity", 9999))
 
-    total_active_risk = sum(
-        float(p.get("risk_usd", 0)) for p in positions
-        if str(p.get("sleeve", "")).lower() == "active"
-    )
+    total_active_risk = total_active_risk_usd(positions)
 
     flags = []
     if total_active_risk > MAX_ACCOUNT_ACTIVE_RISK_USD:

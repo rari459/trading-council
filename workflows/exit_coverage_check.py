@@ -23,6 +23,7 @@ from src.policy import (
     KILL_SWITCH_HALF_SIZE_USD,
     MIN_LONG_OPTION_DTE,
 )
+from workflows._position_helpers import extract_current_price, extract_stop_price
 
 
 def _check_stops(data_json_path: str) -> list[dict[str, Any]]:
@@ -32,15 +33,10 @@ def _check_stops(data_json_path: str) -> list[dict[str, Any]]:
     alerts = []
     for p in data.get("positions", []):
         ticker = str(p.get("ticker", "")).upper()
-        current_price = p.get("current_price")
-        stop_price = p.get("stop_price")
+        cp = extract_current_price(p)
+        sp = extract_stop_price(p)
         side = str(p.get("side", "long")).lower()
-        if current_price is None or stop_price is None:
-            continue
-        try:
-            cp = float(current_price)
-            sp = float(stop_price)
-        except (TypeError, ValueError):
+        if cp is None or sp is None:
             continue
         breached = (side == "long" and cp <= sp) or (side == "short" and cp >= sp)
         if breached:

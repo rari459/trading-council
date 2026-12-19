@@ -26,12 +26,16 @@ def _score_strategies(fills_csv_path: str, data_json_path: str) -> dict[str, Any
     scores = scorer.score_from_files(fills_csv_path, data_json_path)
     return {
         strategy_id: {
-            "trade_count": s.trade_count,
+            "status": s.status,
+            "sample_size": s.sample_size,
+            "wins": s.wins,
+            "losses": s.losses,
             "win_rate": s.win_rate,
-            "avg_win_usd": s.avg_win_usd,
-            "avg_loss_usd": s.avg_loss_usd,
-            "expectancy_usd": s.expectancy_usd,
-            "promotion_decision": s.promotion_decision.value if s.promotion_decision else None,
+            "avg_win": s.avg_win,
+            "avg_loss": s.avg_loss,
+            "total_pnl": s.total_pnl,
+            "expectancy": s.expectancy,
+            "decision": s.decision.value if s.decision else None,
         }
         for strategy_id, s in scores.items()
     }
@@ -47,8 +51,9 @@ def _produce_report(
     strategies_summary = []
     for sid, s in scores.items():
         strategies_summary.append(
-            f"{sid}: {s['trade_count']} trades, win_rate={s['win_rate']:.1%}, "
-            f"expectancy=${s['expectancy_usd']:.2f}"
+            f"{sid} ({s.get('status', 'Unknown')}): {s['sample_size']} trades, "
+            f"win_rate={s['win_rate']:.1%}, expectancy=${s['expectancy']:.2f}, "
+            f"decision={s['decision']}"
         )
     report = {
         "date": run_date,
