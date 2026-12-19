@@ -1,0 +1,48 @@
+# Docker Compose service snippet for the Trading Council live DBOS cron scheduler.
+#
+# Usage alongside the NeurOs stack compose.yaml (which defines the `db` Postgres 17
+# service with the `neuros` database created by deploy/dbos/init-db.sql):
+#
+#   docker compose -f compose.yaml -f deploy/docker-compose.trading-council.yaml up -d
+#
+# Required environment variables (supplied via .env or host environment — never committed):
+#   NEUROS_DB_PASSWORD        Password for the `paperclip` Postgres role on `db:5432/neuros`
+#
+# Optional environment variables:
+#   TRADING_COUNCIL_IMAGE     Container image with Python 3.13, dbos, and neuros installed
+#   TRADING_COUNCIL_REPO_DIR  Host path to the trading-council repo (default: .)
+#   PAPERCLIP_API_URL         Paperclip API base URL for inbox/approval surfacing
+#   PAPERCLIP_API_KEY         Paperclip bearer token (optional; omit for offline/local)
+#   NEUROS_OFFLINE            Set to "1" to run without Paperclip API calls (default: "0")
+#   LOG_LEVEL                 Scheduler log verbosity (default: "INFO")
+
+services:
+  trading-council-scheduler:
+    image: ${TRADING_COUNCIL_IMAGE:-neuros-trading-council:latest}
+    working_dir: /app
+    command: ["python", "scheduler.py"]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NEUROS_DBOS_URL: postgresql://paperclip:${NEUROS_DB_PASSWORD:?Set NEUROS_DB_PASSWORD}@db:5432/neuros
+      DATABASE_URL: postgresql://paperclip:${NEUROS_DB_PASSWORD:?Set NEUROS_DB_PASSWORD}@db:5432/neuros
+      TZ: America/Los_Angeles
+      PAPERCLIP_API_URL: ${PAPERCLIP_API_URL:-http://paperclip:3100}
+      PAPERCLIP_API_KEY: ${PAPERCLIP_API_KEY:-}
+      NEUROS_OFFLINE: ${NEUROS_OFFLINE:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${TRADING_COUNCIL_REPO_DIR:-.}:/app
+      - trading-council-state:/app/.neuros
+    healthcheck:
+      test: ["CMD", "python", "scheduler.py", "--dry-run"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  trading-council-state:
