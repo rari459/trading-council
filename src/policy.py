@@ -13,6 +13,7 @@ Implements all hard limits from COUNCIL.md and docs/trading-policy.md:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
@@ -20,6 +21,10 @@ from typing import Iterable, Sequence
 
 
 BANNED_TICKERS = frozenset({"GOOGL", "GOOG"})
+
+# Compact OCC option symbol: 1–6 uppercase letters, 6-digit date, C/P, 8-digit strike
+# e.g. GOOGL270115C00200000 or GOOG270115P00180000
+_OCC_COMPACT_RE = re.compile(r"^([A-Z]{1,6})\d{6}[CP]\d{8}$")
 
 MAX_ACCOUNT_ACTIVE_RISK_USD = 400.0
 ACTIVE_MAX_RISK_USD = 40.0
@@ -60,6 +65,7 @@ class InstrumentType(str, Enum):
     DEBIT_SPREAD = "debit_spread"
     CREDIT_SPREAD = "credit_spread"
     SHORT_OPTION = "short_option"
+    SHORT_STOCK = "short_stock"
 
 
 class KillSwitchLevel(str, Enum):
@@ -104,6 +110,8 @@ class OrderIntent:
     is_closing: bool = False
     is_day_trade: bool = False
     trade_date: date | None = None
+    # True when SHORT_OPTION is cash-secured or SHORT_STOCK is fully covered (owns shares)
+    is_covered: bool = False
     # Options-specific fields
     open_interest: int | None = None
     bid_price: float | None = None
@@ -134,11 +142,15 @@ class PolicyDecision:
 
 
 def _normalize_ticker(ticker: str) -> str:
-    """Extract uppercase base symbol (handles whitespace and simple option prefixes)."""
+    """Extract uppercase base symbol (handles whitespace, spaced OCC, and compact OCC symbols)."""
     cleaned = ticker.strip().upper()
-    # If an OCC-style or space-delimited option symbol is passed, take the leading alpha root
+    # Space-delimited OCC: "GOOGL 270115C00200000" -> "GOOGL"
     if " " in cleaned:
         cleaned = cleaned.split()[0]
+    # Compact OCC without spaces: "GOOGL270115C00200000" -> "GOOGL"
+    m = _OCC_COMPACT_RE.match(cleaned)
+    if m:
+        cleaned = m.group(1)
     return cleaned
 
 
@@ -194,7 +206,22 @@ class PolicyEngine:
                 violations=tuple(violations),
             )
 
-        # 2. Kill switch: <= $500 stops all new trades
+        # 2. Cash-only / no-borrowing: naked SHORT_OPTION and SHORT_STOCK are banned
+        # (COUNCIL.md #2). Caller must set is_covered=True for cash-secured puts or
+        # covered calls/covered short stock; spreads and closing exits are exempt.
+        _NAKED_SHORT_INSTRUMENTS = (InstrumentType.SHORT_OPTION, InstrumentType.SHORT_STOCK)
+        if order.instrument in _NAKED_SHORT_INSTRUMENTS and not order.is_covered:
+            violations.append(
+                PolicyViolation(
+                    rule="naked_short_banned",
+                    message=(
+                        f"{order.instrument.value} requires is_covered=True "
+                        f"(cash-secured or covered per COUNCIL.md #2)."
+                    ),
+                )
+            )
+
+        # 3. Kill switch: <= $500 stops all new trades
         if kill_level == KillSwitchLevel.STOP_NEW_TRADES:
             violations.append(
                 PolicyViolation(
@@ -206,7 +233,7 @@ class PolicyEngine:
                 )
             )
 
-        # 3. Weekly trade cap (15 new trades / week)
+        # 4. Weekly trade cap (15 new trades / week)
         if account.new_trades_this_week + 1 > MAX_NEW_TRADES_PER_WEEK:
             violations.append(
                 PolicyViolation(
@@ -218,7 +245,7 @@ class PolicyEngine:
                 )
             )
 
-        # 4. PDT rule (<= 3 day trades in 5 trading days)
+        # 5. PDT rule (<= 3 day trades in 5 trading days)
         if (
             order.is_day_trade
             and account.day_trades_last_5_trading_days + 1 > MAX_DAY_TRADES_IN_5_DAYS
@@ -233,7 +260,7 @@ class PolicyEngine:
                 )
             )
 
-        # 5. Per-position and sleeve caps (halved when kill_level == HALF_SIZE)
+        # 6. Per-position and sleeve caps (halved when kill_level == HALF_SIZE)
         effective_mult = 0.5 if kill_level == KillSwitchLevel.HALF_SIZE else 1.0
         is_option = order.instrument != InstrumentType.STOCK
 
@@ -349,7 +376,7 @@ class PolicyEngine:
                     )
                 )
 
-        # 6. Account-wide open active risk cap ($400) for Active and Experimental sleeves
+        # 7. Account-wide open active risk cap ($400) for Active and Experimental sleeves
         if order.sleeve in (Sleeve.ACTIVE, Sleeve.EXPERIMENTAL):
             projected_risk = account.open_active_risk_usd + order.risk_usd
             if projected_risk > MAX_ACCOUNT_ACTIVE_RISK_USD:
@@ -363,14 +390,14 @@ class PolicyEngine:
                     )
                 )
 
-        # 7. 30-day cross-account wash-sale check (on buys)
+        # 8. 30-day cross-account wash-sale check (on buys)
         if order.side.strip().lower() == "buy" and order.trade_date is not None:
             wash_violations = self._check_wash_sale(
                 symbol, order.trade_date, account.recent_loss_sales
             )
             violations.extend(wash_violations)
 
-        # 8. Options liquidity & 21-DTE checks
+        # 9. Options liquidity & 21-DTE checks
         if is_option:
             if order.open_interest is None or order.open_interest < MIN_OPTION_OPEN_INTEREST:
                 violations.append(

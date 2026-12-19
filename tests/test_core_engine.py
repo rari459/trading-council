@@ -16,6 +16,7 @@ from src.policy import (
     PolicyEngine,
     Sleeve,
     WashSaleRecord,
+    _normalize_ticker,
 )
 from src.reconciler import Reconciler, validate_ops_checkpoint
 from src.scorer import PromotionDecision, StrategyScorer
@@ -76,7 +77,12 @@ class TestPolicyEngine:
         assert decision.size_multiplier == 1.0
         assert decision.violations == ()
 
-    @pytest.mark.parametrize("ticker", ["GOOGL", "GOOG", "googl", "goog", "GOOGL 270115C00200000"])
+    @pytest.mark.parametrize("ticker", [
+        "GOOGL", "GOOG", "googl", "goog",
+        "GOOGL 270115C00200000",   # spaced OCC
+        "GOOGL270115C00200000",    # compact OCC (no spaces)
+        "GOOG270115P00180000",     # compact OCC put
+    ])
     def test_googl_goog_ban(self, ticker: str) -> None:
         order = OrderIntent(
             ticker=ticker,
@@ -286,6 +292,58 @@ class TestPolicyEngine:
         )
         assert self.engine.evaluate(allowed, acct).allowed is True
 
+    def test_compact_occ_symbol_normalization(self) -> None:
+        assert _normalize_ticker("GOOGL270115C00200000") == "GOOGL"
+        assert _normalize_ticker("GOOG270115P00180000") == "GOOG"
+        assert _normalize_ticker("SPY261219C00500000") == "SPY"
+        assert _normalize_ticker("AAPL261219C00200000") == "AAPL"
+        # Spaced OCC still works
+        assert _normalize_ticker("GOOGL 270115C00200000") == "GOOGL"
+        # Plain ticker unchanged
+        assert _normalize_ticker("NVO") == "NVO"
+
+    @pytest.mark.parametrize("instrument", [
+        InstrumentType.SHORT_OPTION,
+        InstrumentType.SHORT_STOCK,
+    ])
+    def test_naked_short_requires_is_covered(self, instrument: InstrumentType) -> None:
+        # Naked short (is_covered=False) must be blocked
+        naked = OrderIntent(
+            ticker="AAPL",
+            side="sell",
+            sleeve=Sleeve.ACTIVE,
+            instrument=instrument,
+            notional_usd=50.0,
+            risk_usd=5.0,
+        )
+        dec = self.engine.evaluate(naked, self.healthy_account)
+        assert dec.allowed is False
+        assert "naked_short_banned" in dec.violation_rules
+
+        # Covered short (is_covered=True) is not blocked by this rule
+        covered = OrderIntent(
+            ticker="AAPL",
+            side="sell",
+            sleeve=Sleeve.ACTIVE,
+            instrument=instrument,
+            notional_usd=50.0,
+            risk_usd=5.0,
+            is_covered=True,
+        )
+        covered_dec = self.engine.evaluate(covered, self.healthy_account)
+        assert "naked_short_banned" not in covered_dec.violation_rules
+
+        # Closing a short position is exempt regardless of is_covered
+        closing = OrderIntent(
+            ticker="AAPL",
+            side="buy",
+            sleeve=Sleeve.ACTIVE,
+            instrument=instrument,
+            notional_usd=50.0,
+            is_closing=True,
+        )
+        assert "naked_short_banned" not in self.engine.evaluate(closing, self.healthy_account).violation_rules
+
     def test_options_liquidity_and_21_dte(self) -> None:
         bad_opt = OrderIntent(
             ticker="SPY",
@@ -432,3 +490,23 @@ class TestStrategyScorer:
         # Live strategy with >= 10 trades and negative expectancy -> review demotion
         live_review = scorer.evaluate_strategy("S1", "Live", [-1.0] * 10)
         assert live_review.decision == PromotionDecision.REVIEW_DEMOTION
+
+    def test_promote_requires_spy_benchmark(self) -> None:
+        scorer = StrategyScorer()
+        # Positive expectancy but no SPY benchmarks -> must NOT promote
+        no_bench = scorer.evaluate_strategy("S9", "Experimental", [3.0] * 6 + [-1.0] * 4)
+        assert no_bench.decision == PromotionDecision.DEMOTE_TO_PAPER_OR_RETIRE
+
+        # Positive expectancy, only strategy return provided (spy_return_pct=None) -> no promote
+        only_strat = scorer.evaluate_strategy(
+            "S9", "Experimental", [3.0] * 6 + [-1.0] * 4,
+            strategy_return_pct=12.0, spy_return_pct=None,
+        )
+        assert only_strat.decision == PromotionDecision.DEMOTE_TO_PAPER_OR_RETIRE
+
+        # Positive expectancy, beats SPY -> promote allowed
+        beats_spy = scorer.evaluate_strategy(
+            "S9", "Experimental", [3.0] * 6 + [-1.0] * 4,
+            strategy_return_pct=12.0, spy_return_pct=5.0,
+        )
+        assert beats_spy.decision == PromotionDecision.PROMOTE_TO_LIVE

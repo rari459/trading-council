@@ -214,11 +214,11 @@ class StrategyScorer:
                 return PromotionDecision.INSUFFICIENT_SAMPLE
             if expectancy <= 0:
                 return PromotionDecision.DEMOTE_TO_PAPER_OR_RETIRE
-            if (
-                strategy_return_pct is not None
-                and spy_return_pct is not None
-                and strategy_return_pct <= spy_return_pct
-            ):
+            # docs/trading-policy.md requires beating SPY over the same windows;
+            # missing benchmarks are treated as failing the bar
+            if strategy_return_pct is None or spy_return_pct is None:
+                return PromotionDecision.DEMOTE_TO_PAPER_OR_RETIRE
+            if strategy_return_pct <= spy_return_pct:
                 return PromotionDecision.DEMOTE_TO_PAPER_OR_RETIRE
             return PromotionDecision.PROMOTE_TO_LIVE
 
