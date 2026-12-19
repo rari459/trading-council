@@ -74,7 +74,7 @@ class ScheduledWorkflowSpec:
     def next_fire_time(self, now: datetime | None = None) -> datetime:
         tz = ZoneInfo(self.timezone)
         base = (now or datetime.now(timezone.utc)).astimezone(tz)
-        return croniter(self.schedule, base).get_next(datetime)
+        return croniter(self.schedule, base, second_at_beginning=True).get_next(datetime)
 
 
 def normalize_db_url(raw_url: str) -> str:
@@ -111,7 +111,8 @@ def redact_db_url(url: str | None) -> str | None:
     if parts.password is None:
         return url
     user = parts.username or ""
-    host = parts.hostname or ""
+    raw_host = parts.hostname or ""
+    host = f"[{raw_host}]" if ":" in raw_host else raw_host
     port = f":{parts.port}" if parts.port else ""
     netloc = f"{user}:***@{host}{port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
@@ -600,6 +601,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.workflows and not args.once:
+        parser.error("--workflow is only supported with --once")
 
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),

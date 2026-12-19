@@ -251,6 +251,69 @@ class TestDBOSOnceAndLiveModes:
             timer.cancel()
 
 
+class TestHardeningNEU55:
+    def test_six_field_cron_next_fire_time_consistent_with_manifest_validation(
+        self, tmp_path: Path
+    ):
+        """6-field DBOS cron (seconds first) must validate and fire correctly."""
+        manifest = tmp_path / "neuros.yaml"
+        manifest.write_text(
+            yaml.safe_dump(
+                {
+                    "neuros": "0.1",
+                    "name": "test-6field",
+                    "goal": "test",
+                    "workflows": {
+                        "my-wf": {
+                            "run": "python run.py exit-coverage-check",
+                            "entrypoint": "workflows.exit_coverage_check:run_exit_coverage_check",
+                            "level": 2,
+                            "schedule": "0 45 * * * *",  # 6-field: seconds=0, minute=45
+                            "timezone": "America/Los_Angeles",
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        _app, specs = scheduler.load_manifest_schedules(manifest)
+        assert len(specs) == 1
+        spec = specs[0]
+        assert spec.schedule == "0 45 * * * *"
+        # next_fire_time must not raise and must return a future datetime
+        fixed_now = datetime(2026, 12, 19, 14, 0, 0, tzinfo=timezone.utc)
+        nft = spec.next_fire_time(fixed_now)
+        assert isinstance(nft, datetime)
+        assert nft > fixed_now
+
+    def test_workflow_without_once_is_rejected(self):
+        """--workflow without --once must exit non-zero."""
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scheduler.py"),
+                "--dry-run",
+                "--workflow",
+                "exit-coverage-check",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0
+        assert "--workflow is only supported with --once" in proc.stderr
+
+    def test_redact_db_url_preserves_ipv6_brackets(self):
+        """Password redaction must keep [::1] brackets in the netloc."""
+        raw = "postgresql://user:pw@[::1]:5432/neuros"
+        redacted = scheduler.redact_db_url(raw)
+        assert redacted == "postgresql://user:***@[::1]:5432/neuros"
+        assert "pw" not in redacted
+        # Also verify no double-bracket or bracket-stripping
+        assert "[::1]" in redacted
+
+
 class TestDockerComposeSnippet:
     def test_compose_file_valid_and_wired_to_neuros_postgres(self):
         assert COMPOSE_PATH.exists(), f"Missing {COMPOSE_PATH}"
