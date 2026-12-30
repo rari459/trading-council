@@ -1,5 +1,13 @@
 """3-agent deliberation package for the Trading Council."""
 
+from src.deliberation.engine import (
+    DeliberationEngine,
+    DeliberationProvider,
+    ProposalOutcome,
+    SessionResult,
+    proposal_to_order_intent,
+    required_consensus_approvals,
+)
 from src.deliberation.providers import (
     CLIProviderRunner,
     CommandExecutor,
@@ -24,9 +32,13 @@ __all__ = [
     "CLIProviderRunner",
     "CommandExecutor",
     "CritiqueVote",
+    "DeliberationEngine",
+    "DeliberationProvider",
     "JSONExtractionError",
+    "ProposalOutcome",
     "ProviderCallResult",
     "SUPPORTED_PROVIDERS",
+    "SessionResult",
     "TradeProposal",
     "VALID_VERDICTS",
     "Verdict",
@@ -38,4 +50,6 @@ __all__ = [
     "normalize_verdict",
     "parse_critique_votes",
     "parse_trade_proposals",
+    "proposal_to_order_intent",
+    "required_consensus_approvals",
 ]
