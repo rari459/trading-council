@@ -11,7 +11,12 @@ from typing import Any, Callable, Sequence
 import pytest
 
 from src.council_store import CouncilStore
-from src.deliberation.ic_engine import InvestmentCommitteeEngine
+from src.deliberation.ic_engine import (
+    InvestmentCommitteeEngine,
+    _memo_from_store_row,
+    _merge_packets,
+)
+from src.deliberation.ic_models import MAX_VERSION_NUM
 from src.deliberation.providers import CLIProviderRunner, ProviderCallResult
 from src.desks.registry import DeskRegistry
 from src.desks.router import ProviderPoolRouter
@@ -971,3 +976,311 @@ def test_engine_validation_and_domain_isolation() -> None:
                 assert not alias.name.startswith("neuros"), f"Forbidden import: {alias.name}"
         elif isinstance(node, ast.ImportFrom):
             assert not (node.module or "").startswith("neuros"), f"Forbidden import: {node.module}"
+
+
+# ------------------------------------------------------------------
+# Test 7: NEU-208 hardening edge cases
+# ------------------------------------------------------------------
+
+
+def test_memo_from_store_row_excludes_peer_reply_citations() -> None:
+    store = _make_store()
+    tid = store.create_thread(
+        title="NVDA Momentum Long",
+        originating_desk="quant_technicals",
+        memo_kind="trade_pick",
+        symbol="NVDA",
+        status="OPEN",
+        current_round=1,
+    )
+    rev_id = store.save_memo_revision(
+        tid,
+        version_num=1,
+        desk_id="quant_technicals",
+        thesis="Breakout above 125.",
+        memo_kind="trade_pick",
+        evidence=["Strong volume"],
+        trade_params={
+            "action": "buy",
+            "asset_type": "stock",
+            "entry_price": 126.5,
+            "stop_price": 119.0,
+            "target_price": 145.0,
+            "quantity": 10,
+            "risk_usd": 75.0,
+        },
+        bear_case="Multiple compression.",
+        update_thread=True,
+    )
+    # Persist one memo-level citation (reply_id=None)
+    store.save_research_citation(
+        tid,
+        "get_equity_historicals",
+        revision_id=rev_id,
+        reply_id=None,
+        symbol="NVDA",
+        summary="3m trend up",
+    )
+    # Persist a peer red-team reply and counter-citation with both revision_id and reply_id
+    reply_id = store.save_thread_reply(
+        tid,
+        1,
+        "risk_red_team",
+        "REVISE",
+        revision_id=rev_id,
+        confidence=0.75,
+        rationale="Check drawdown risk.",
+        gaps=["Verify stop"],
+    )
+    store.save_research_citation(
+        tid,
+        "get_equity_fundamentals",
+        revision_id=rev_id,
+        reply_id=reply_id,
+        symbol="NVDA",
+        summary="Peer counter-citation P/E 42.5",
+    )
+
+    detail = store.get_thread_detail(tid)
+    assert detail is not None
+    reconstructed = _memo_from_store_row(detail, detail["revisions"][-1], detail["citations"])
+    assert len(reconstructed.citations) == 1
+    assert reconstructed.citations[0]["tool"] == "get_equity_historicals"
+    assert reconstructed.citations[0]["summary"] == "3m trend up"
+
+
+def test_persist_citations_deduplicates_overlapping_packet_citations() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+    router = ProviderPoolRouter(registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+
+    tid = store.create_thread(
+        title="NVDA Call Spread",
+        originating_desk="quant_technicals",
+        memo_kind="trade_pick",
+        symbol="NVDA",
+        status="OPEN",
+        current_round=1,
+    )
+    rev_id = store.save_memo_revision(
+        tid,
+        version_num=1,
+        desk_id="quant_technicals",
+        thesis="Options setup.",
+        memo_kind="trade_pick",
+        evidence=["IV reasonable"],
+        trade_params={
+            "action": "buy",
+            "asset_type": "option",
+            "entry_price": 4.3,
+            "stop_price": 2.1,
+            "target_price": 7.5,
+            "quantity": 1,
+            "risk_usd": 220.0,
+        },
+        bear_case="Theta decay.",
+        update_thread=True,
+    )
+
+    # Simulate options_structure merged packet: technicals + options both fetch get_equity_quotes
+    tech_packet = toolkit.gather_red_team_packet("NVDA", focus="technicals")
+    opt_packet = toolkit.gather_options_packet("NVDA")
+    merged = _merge_packets(tech_packet, opt_packet)
+
+    raw_quote_cits = [c for c in merged.citations if c.tool == "get_equity_quotes"]
+    assert len(raw_quote_cits) >= 2, "Expected overlapping get_equity_quotes citations in merged packet"
+
+    saved_count = engine._persist_citations(
+        thread_id=tid,
+        packet_citations=merged.citations,
+        declared_citations=[],
+        revision_id=rev_id,
+        fallback_symbol="NVDA",
+    )
+
+    detail = store.get_thread_detail(tid)
+    assert detail is not None
+    persisted = detail["citations"]
+    assert saved_count == len(persisted)
+    assert saved_count < len(merged.citations)
+
+    persisted_keys = [(c["tool"], c["symbol"] or "", c["summary"] or "") for c in persisted]
+    assert len(persisted_keys) == len(set(persisted_keys))
+    assert sum(1 for c in persisted if c["tool"] == "get_equity_quotes") == 1
+
+
+def test_run_red_team_round_respects_explicit_revision_id_when_memo_none() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+
+    seen_prompts: list[str] = []
+
+    def handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        seen_prompts.append(prompt)
+        desk_id = _extract_desk_from_prompt(prompt)
+        return (
+            True,
+            _make_reply_json(
+                desk_id=desk_id,
+                verdict="APPROVE",
+                confidence=0.85,
+                rationale="Reviewed targeted revision.",
+            ),
+            None,
+        )
+
+    runner = ScriptedProviderRunner(handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+
+    tid = store.create_thread(
+        title="NVDA Multi-Revision Thread",
+        originating_desk="fundamental_balance_sheet",
+        memo_kind="trade_pick",
+        symbol="NVDA",
+        status="IN_REVISION",
+        current_round=2,
+    )
+    rev1_id = store.save_memo_revision(
+        tid,
+        version_num=1,
+        desk_id="fundamental_balance_sheet",
+        thesis="UNIQUE_THESIS_V1_MARKER",
+        memo_kind="trade_pick",
+        evidence=["v1 evidence"],
+        trade_params={
+            "action": "buy",
+            "asset_type": "stock",
+            "entry_price": 120.0,
+            "stop_price": 114.0,
+            "target_price": 135.0,
+            "quantity": 10,
+            "risk_usd": 60.0,
+        },
+        bear_case="v1 bear case.",
+        update_thread=True,
+    )
+    rev2_id = store.save_memo_revision(
+        tid,
+        version_num=2,
+        desk_id="fundamental_balance_sheet",
+        thesis="UNIQUE_THESIS_V2_MARKER",
+        memo_kind="trade_pick",
+        evidence=["v2 evidence"],
+        trade_params={
+            "action": "buy",
+            "asset_type": "stock",
+            "entry_price": 125.0,
+            "stop_price": 118.0,
+            "target_price": 142.0,
+            "quantity": 10,
+            "risk_usd": 70.0,
+        },
+        bear_case="v2 bear case.",
+        changes_summary="Updated to v2.",
+        update_thread=True,
+    )
+    assert rev1_id != rev2_id
+
+    # Explicit older revision_id with memo=None must reconstruct v1, not v2.
+    round_res = engine.run_red_team_round(
+        tid,
+        round_num=1,
+        revision_id=rev1_id,
+        peer_desks=["risk_red_team"],
+        run_date="2026-12-30",
+        seed="test-explicit-rev",
+    )
+    assert round_res.revision_id == rev1_id
+    assert len(seen_prompts) == 1
+    assert "UNIQUE_THESIS_V1_MARKER" in seen_prompts[0]
+    assert "UNIQUE_THESIS_V2_MARKER" not in seen_prompts[0]
+
+    # Unknown explicit revision_id must fail fast with KeyError.
+    with pytest.raises(KeyError, match="Unknown revision_id"):
+        engine.run_red_team_round(
+            tid,
+            revision_id="nonexistent-revision-id",
+            peer_desks=["risk_red_team"],
+        )
+
+
+def test_run_revision_loop_fails_closed_at_max_version_num() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+
+    def unexpected_handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        raise AssertionError(f"Router should not be invoked when version_num >= MAX_VERSION_NUM: {prompt[:80]}")
+
+    runner = ScriptedProviderRunner(unexpected_handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+        max_rounds=3,
+    )
+
+    tid = store.create_thread(
+        title="Already At Max Version",
+        originating_desk="quant_technicals",
+        memo_kind="trade_pick",
+        symbol="NVDA",
+        status="IN_REVISION",
+        current_round=1,
+    )
+    store.save_memo_revision(
+        tid,
+        version_num=MAX_VERSION_NUM,
+        desk_id="quant_technicals",
+        thesis="Already at v3.",
+        memo_kind="trade_pick",
+        evidence=["v3 evidence"],
+        trade_params={
+            "action": "buy",
+            "asset_type": "stock",
+            "entry_price": 126.5,
+            "stop_price": 119.0,
+            "target_price": 145.0,
+            "quantity": 10,
+            "risk_usd": 75.0,
+        },
+        bear_case="v3 bear case.",
+        changes_summary="Already v3.",
+        update_thread=True,
+    )
+
+    rounds = engine.run_revision_loop(
+        tid,
+        run_date="2026-12-30",
+        seed="test-max-ver",
+    )
+    assert rounds == []
+    assert runner.invocations == []
+
+    detail = store.get_thread_detail(tid)
+    assert detail is not None
+    assert detail["status"] == "KILLED"
+    assert len(detail["revisions"]) == 1
+
+    memories = store.query_ic_memory(outcome="KILLED", thread_id=tid)
+    assert len(memories) == 1
+    assert f"v{MAX_VERSION_NUM}" in memories[0]["summary"]
