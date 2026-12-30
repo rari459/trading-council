@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
@@ -299,7 +299,7 @@ def _memo_from_store_row(
             "summary": c.get("summary") or "",
         }
         for c in citations
-        if c.get("revision_id") == rev_id
+        if c.get("revision_id") == rev_id and c.get("reply_id") is None
     ]
     return InvestmentMemo(
         memo_kind=revision["memo_kind"],
@@ -591,6 +591,8 @@ class InvestmentCommitteeEngine:
         for cit in packet_citations:
             sym = cit.symbol or fallback_symbol
             dedupe_key = (cit.tool, sym or "", cit.summary)
+            if dedupe_key in seen_keys:
+                continue
             seen_keys.add(dedupe_key)
             self.store.save_research_citation(
                 thread_id,
@@ -847,11 +849,21 @@ class InvestmentCommitteeEngine:
         if memo is None or revision_id is None:
             if not revisions:
                 raise ValueError(f"Thread {thread_id!r} has no persisted memo revisions")
-            latest_rev = revisions[-1]
-            revision_id = revision_id or latest_rev["revision_id"]
+            if revision_id is not None:
+                target_rev = next(
+                    (r for r in revisions if r.get("revision_id") == revision_id),
+                    None,
+                )
+                if target_rev is None:
+                    raise KeyError(
+                        f"Unknown revision_id {revision_id!r} for thread {thread_id!r}"
+                    )
+            else:
+                target_rev = revisions[-1]
+                revision_id = target_rev["revision_id"]
             if memo is None:
                 memo = _memo_from_store_row(
-                    detail, latest_rev, detail.get("citations") or []
+                    detail, target_rev, detail.get("citations") or []
                 )
 
         effective_round = (
@@ -1019,6 +1031,24 @@ class InvestmentCommitteeEngine:
             all_citations = detail.get("citations") or []
             prior_memo = _memo_from_store_row(detail, latest_rev, all_citations)
 
+            if prior_memo.version_num >= MAX_VERSION_NUM:
+                fail_reason = (
+                    f"Cannot revise Memo v{prior_memo.version_num}: "
+                    f"maximum revision version (v{MAX_VERSION_NUM}) already reached."
+                )
+                self.store.update_thread_status(
+                    thread_id,
+                    "KILLED",
+                    current_round=current_round,
+                )
+                self._record_killed_memory(
+                    thread_id=thread_id,
+                    memo=prior_memo,
+                    round_num=current_round,
+                    reason=fail_reason,
+                )
+                break
+
             # Gather REVISE replies from the current round.
             round_reply_rows = [
                 r
@@ -1038,7 +1068,7 @@ class InvestmentCommitteeEngine:
                         open_gaps.append(gap)
 
             next_round = current_round + 1
-            next_version = min(prior_memo.version_num + 1, MAX_VERSION_NUM)
+            next_version = prior_memo.version_num + 1
             originating_spec = self._resolve_desk_spec(detail["originating_desk"])
 
             followup_packet = self._gather_followup_packet(
