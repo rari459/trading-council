@@ -9,6 +9,14 @@ agents:
     runtime: claude-code
 
 workflows:
+  daily-ic-origination:
+    run: python run.py daily-ic-origination
+    entrypoint: workflows.daily_ic_origination:run_daily_ic_origination
+    level: 2
+    schedule: "0 7 * * 1-5"
+    timezone: "America/Los_Angeles"
+    on_missed: skip
+
   reconciliation-audit:
     run: python run.py reconciliation-audit
     entrypoint: workflows.reconciliation_audit:run_reconciliation_audit

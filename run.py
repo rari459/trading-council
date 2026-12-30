@@ -1,6 +1,7 @@
 """Standalone entry point — works with the NeurOs service off.
 
 Usage:
+    python run.py daily-ic-origination [--date YYYY-MM-DD] [--data data.json] [--live-sync] [--db-url DSN] [--symbols SYM1,SYM2]
     python run.py reconciliation-audit [--data data.json] [--fills journal/fills.csv] [--review-log journal/review-log.csv] [--live-sync]
     python run.py daily-council-pass [--date YYYY-MM-DD] [--data data.json] [--deliberate] [--live-sync] [--execute] [--db-url DSN]
     python run.py deliberate [--date YYYY-MM-DD] [--data data.json] [--live-sync] [--execute] [--db-url DSN]
@@ -17,6 +18,26 @@ import sys
 from datetime import date
 
 from workflows.daily_council_pass import DEFAULT_SQLITE_DB_URL, resolve_db_url
+
+
+def cmd_daily_ic_origination(
+    run_date: str,
+    data: str,
+    *,
+    live_sync: bool = False,
+    db_url: str | None = None,
+    symbols: list[str] | None = None,
+) -> None:
+    from workflows.daily_ic_origination import run_daily_ic_origination
+
+    result = run_daily_ic_origination(
+        run_date=run_date,
+        data_json_path=data,
+        symbols=symbols,
+        live_sync=live_sync,
+        db_url=db_url,
+    )
+    print(json.dumps(result, indent=2, default=str))
 
 
 def cmd_reconciliation_audit(
@@ -161,6 +182,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command")
 
+    p_orig = sub.add_parser(
+        "daily-ic-origination",
+        help="Weekday 07:00 PT Stage 1 Daily IC Origination",
+    )
+    p_orig.add_argument("--date", default=date.today().isoformat())
+    p_orig.add_argument("--data", default="data.json")
+    p_orig.add_argument(
+        "--live-sync",
+        action="store_true",
+        default=False,
+        help="Refresh account/positions from Robinhood MCP before origination",
+    )
+    p_orig.add_argument(
+        "--db-url",
+        default=None,
+        help="CouncilStore DSN (defaults to NEUROS_DBOS_URL / DATABASE_URL / sqlite:///journal/council.db)",
+    )
+    p_orig.add_argument(
+        "--symbols",
+        default=None,
+        help="Optional comma-separated ticker symbols to prioritize for origination",
+    )
+
     p_recon = sub.add_parser("reconciliation-audit", help="Hourly reconciliation audit")
     p_recon.add_argument("--data", default="data.json")
     p_recon.add_argument("--fills", default="journal/fills.csv")
@@ -266,6 +310,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "daily-ic-origination":
+        parsed_symbols = (
+            [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+            if args.symbols
+            else None
+        )
+        cmd_daily_ic_origination(
+            args.date,
+            args.data,
+            live_sync=args.live_sync,
+            db_url=args.db_url,
+            symbols=parsed_symbols,
+        )
+        return 0
     if args.command == "reconciliation-audit":
         cmd_reconciliation_audit(
             args.data,

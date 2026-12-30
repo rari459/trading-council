@@ -43,6 +43,7 @@ from dbos import DBOS, DBOSConfig, ScheduleInput
 logger = logging.getLogger("trading_council.scheduler")
 
 REQUIRED_WORKFLOWS: tuple[str, ...] = (
+    "daily-ic-origination",
     "reconciliation-audit",
     "daily-council-pass",
     "twice-weekly-report",
@@ -233,6 +234,18 @@ def _invoke_workflow_entrypoint(
 # process restarts and DBOS crash recovery.
 
 
+@DBOS.workflow(name="trading-council.daily-ic-origination")
+def scheduled_daily_ic_origination(
+    scheduled_time: datetime, context: Any = None
+) -> dict[str, Any]:
+    """DBOS scheduled wrapper for ``daily-ic-origination`` (weekdays 07:00 PT)."""
+    ctx = context if isinstance(context, dict) else {}
+    entrypoint = ctx.get(
+        "entrypoint", "workflows.daily_ic_origination:run_daily_ic_origination"
+    )
+    return _invoke_workflow_entrypoint(entrypoint, scheduled_time, ctx)
+
+
 @DBOS.workflow(name="trading-council.reconciliation-audit")
 def scheduled_reconciliation_audit(
     scheduled_time: datetime, context: Any = None
@@ -294,6 +307,7 @@ def scheduled_generic_workflow(
 
 
 SCHEDULED_WORKFLOW_MAP: dict[str, Callable[..., Any]] = {
+    "daily-ic-origination": scheduled_daily_ic_origination,
     "reconciliation-audit": scheduled_reconciliation_audit,
     "daily-council-pass": scheduled_daily_council_pass,
     "twice-weekly-report": scheduled_twice_weekly_report,
@@ -453,7 +467,7 @@ def run_once(
             f"Unknown workflow(s): {', '.join(unknown)}. Available: {', '.join(spec_names)}"
         )
 
-    from neuros.runtime import ApprovalRejected
+    from workflows._neuros_compat import ApprovalRejected
 
     results: dict[str, dict[str, Any]] = {}
     has_failure = False
