@@ -97,10 +97,10 @@ def load_portfolio_snapshot(
     snapshot: dict[str, Any] = {
         **base_data,
         "account": dict(base_data.get("account") or {}),
-        "positions": [dict(p) for p in base_data.get("positions", [])],
-        "closed": list(base_data.get("closed", [])),
-        "trades": list(base_data.get("trades", [])),
-        "strategies": list(base_data.get("strategies", [])),
+        "positions": [dict(p) for p in (base_data.get("positions") or [])],
+        "closed": list(base_data.get("closed") or []),
+        "trades": list(base_data.get("trades") or []),
+        "strategies": list(base_data.get("strategies") or []),
         "sync_meta": {
             "source": "data.json",
             "live_synced": False,
@@ -116,7 +116,7 @@ def load_portfolio_snapshot(
         live_account = active_connector.get_account_snapshot()
         live_positions = active_connector.get_positions()
     except Exception as exc:
-        if not fallback_on_error:
+        if not fallback_on_error or not base_exists:
             raise
         logger.warning("Live portfolio sync failed (%s); falling back to %s", exc, data_json_path)
         snapshot["sync_meta"] = {
@@ -150,7 +150,7 @@ def build_account_state_from_snapshot(
 ) -> AccountState:
     """Build ``src.policy.AccountState`` from a normalized portfolio snapshot."""
     account = dict(snapshot.get("account") or {})
-    positions = [dict(p) for p in snapshot.get("positions", [])]
+    positions = [dict(p) for p in (snapshot.get("positions") or [])]
 
     if connector is not None:
         return connector.build_account_state(
