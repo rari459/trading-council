@@ -269,6 +269,11 @@ class TestInvestmentMemoParsingAndValidation:
                 reject_spoofed_desk_id=True,
             )
 
+    def test_parse_investment_memo_tolerates_null_citations(self) -> None:
+        raw = json.dumps(_sample_trade_pick_dict(citations=None))
+        memo = parse_investment_memo(raw, desk_id="macro_catalyst", version_num=1)
+        assert memo.citations == []
+
 
 class TestRedTeamReplyParsingAndValidation:
     def test_parse_red_team_reply_valid_verdicts(self) -> None:
@@ -343,6 +348,33 @@ class TestRedTeamReplyParsingAndValidation:
                 desk_id="risk_red_team",
                 reject_spoofed_desk_id=True,
             )
+
+    def test_parse_red_team_reply_tolerates_null_citations(self) -> None:
+        approve_raw = json.dumps(
+            {
+                "verdict": "APPROVE",
+                "confidence": 0.88,
+                "rationale": "Thesis and sizing are well-supported.",
+                "gaps": None,
+                "citations": None,
+            }
+        )
+        approve = parse_red_team_reply(approve_raw, desk_id="fundamental_balance_sheet")
+        assert approve.verdict == "APPROVE"
+        assert approve.gaps == []
+        assert approve.citations == []
+
+        reject_raw = json.dumps(
+            {
+                "verdict": "REJECT",
+                "confidence": 0.91,
+                "rationale": "Risk/reward is unfavorable ahead of FOMC.",
+                "citations": None,
+            }
+        )
+        reject = parse_red_team_reply(reject_raw, desk_id="risk_red_team")
+        assert reject.verdict == "REJECT"
+        assert reject.citations == []
 
 
 class TestConsensusStateMachine:
@@ -577,6 +609,48 @@ class TestPromptBuildersAndIsolation:
         assert "NVDA:14d_atr" in prompt
         assert "NVDA:quote" in prompt
         assert "changes_summary" in prompt
+
+    def test_build_revision_prompt_rejects_max_version_and_invalid_version_num(self) -> None:
+        registry = DeskRegistry()
+        desk = registry.get("macro_catalyst")
+        revise_reply = RedTeamReply.from_dict(_sample_reply_dict())
+
+        # v2 -> v3 is valid
+        v2_memo = InvestmentMemo.from_dict(
+            _sample_trade_pick_dict(version_num=2, changes_summary="Addressed v1 gaps.")
+        )
+        v3_prompt = build_revision_prompt(desk, v2_memo, [revise_reply], {})
+        assert "v3" in v3_prompt
+
+        # v3 cannot be revised further
+        v3_memo = InvestmentMemo.from_dict(
+            _sample_trade_pick_dict(version_num=3, changes_summary="Final v3 revision.")
+        )
+        with pytest.raises(ValueError, match="version_num"):
+            build_revision_prompt(desk, v3_memo, [revise_reply], {})
+
+        # Raw dict with version_num=3, bool, or out-of-range fails fast
+        with pytest.raises(ValueError, match="version_num"):
+            build_revision_prompt(
+                desk,
+                _sample_trade_pick_dict(version_num=3, changes_summary="Final v3."),
+                [revise_reply],
+                {},
+            )
+        with pytest.raises(ValueError, match="version_num"):
+            build_revision_prompt(
+                desk,
+                _sample_trade_pick_dict(version_num=True),
+                [revise_reply],
+                {},
+            )
+        with pytest.raises(ValueError, match="version_num"):
+            build_revision_prompt(
+                desk,
+                _sample_trade_pick_dict(version_num=0),
+                [revise_reply],
+                {},
+            )
 
     def test_zero_neuros_imports_in_ic_models(self) -> None:
         src_path = Path(__file__).resolve().parents[1] / "src" / "deliberation" / "ic_models.py"
