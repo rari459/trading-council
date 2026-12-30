@@ -1,7 +1,10 @@
-"""Unified Postgres (psycopg v3) and SQLite persistence store for Trading Council v2.
+"""Unified Postgres (psycopg v3) and SQLite persistence store for Trading Council v2/v3.
 
-Stores 3-agent deliberation sessions, proposals, peer critiques, votes,
-deterministic PolicyEngine verdicts, and Robinhood execution records.
+Stores v2 3-agent deliberation sessions, proposals, peer critiques, votes,
+deterministic PolicyEngine verdicts, and Robinhood execution records, plus
+v3 persistent multi-round Investment Committee (IC) research threads, memo
+revisions, citations, desk runs (with failover metadata), thread replies,
+and IC institutional memory.
 
 Domain isolation: this module uses only Python stdlib plus an optional lazy
 import of ``psycopg`` (v3) when a PostgreSQL DSN is configured. It has zero
@@ -21,8 +24,13 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterator, Sequence
 
 VALID_VOTE_VERDICTS = frozenset({"APPROVE", "REVISE", "REJECT"})
+THREAD_STATUSES = frozenset({"OPEN", "IN_REVISION", "CONSENSUS_APPROVED", "EXECUTED", "KILLED"})
+REPLY_VERDICTS = frozenset({"APPROVE", "REVISE", "REJECT", "CIO_COMMENT", "CIO_VETO"})
+MEMO_KINDS = frozenset({"trade_pick", "strategy"})
+IC_MEMORY_OUTCOMES = frozenset({"WIN", "LOSS", "KILLED", "LESSON"})
 _SCHEMA_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _POSTGRES_PREFIXES = ("postgresql://", "postgres://", "postgresql+psycopg://")
+_UNSET: Any = object()
 
 
 def _utc_now_iso() -> str:
@@ -237,14 +245,24 @@ class CouncilStore:
         t_verdicts = self._table("policy_verdicts")
         t_executions = self._table("execution_records")
 
+        # v3 multi-round IC thread store tables
+        t_threads = self._table("research_threads")
+        t_revisions = self._table("memo_revisions")
+        t_replies = self._table("thread_replies")
+        t_citations = self._table("research_citations")
+        t_desk_runs = self._table("desk_runs")
+        t_ic_memory = self._table("ic_memory")
+
         if self.backend == "postgres":
             json_type = "JSONB"
             bool_type = "BOOLEAN"
+            bool_false = "FALSE"
             float_type = "DOUBLE PRECISION"
             ts_type = "TIMESTAMPTZ"
         else:
             json_type = "TEXT"
             bool_type = "INTEGER"
+            bool_false = "0"
             float_type = "REAL"
             ts_type = "TEXT"
 
@@ -337,6 +355,96 @@ class CouncilStore:
                     created_at {ts_type} NOT NULL
                 )
                 """.strip(),
+                # v3 tables
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_threads} (
+                    thread_id TEXT PRIMARY KEY,
+                    session_id TEXT REFERENCES {t_sessions}(id) ON DELETE SET NULL,
+                    title TEXT NOT NULL,
+                    symbol TEXT,
+                    memo_kind TEXT NOT NULL CHECK (memo_kind IN ('trade_pick', 'strategy')),
+                    originating_desk TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('OPEN', 'IN_REVISION', 'CONSENSUS_APPROVED', 'EXECUTED', 'KILLED')),
+                    current_round INTEGER NOT NULL DEFAULT 1,
+                    latest_revision_id TEXT,
+                    policy_audit_json {json_type},
+                    execution_audit_json {json_type},
+                    created_at {ts_type} NOT NULL,
+                    updated_at {ts_type} NOT NULL
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_revisions} (
+                    revision_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    version_num INTEGER NOT NULL,
+                    desk_id TEXT NOT NULL,
+                    memo_kind TEXT NOT NULL CHECK (memo_kind IN ('trade_pick', 'strategy')),
+                    thesis TEXT NOT NULL,
+                    evidence_json {json_type},
+                    trade_params_json {json_type},
+                    bear_case TEXT,
+                    changes_summary TEXT,
+                    created_at {ts_type} NOT NULL
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_replies} (
+                    reply_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    revision_id TEXT REFERENCES {t_revisions}(revision_id) ON DELETE SET NULL,
+                    round_num INTEGER NOT NULL,
+                    desk_id TEXT NOT NULL,
+                    verdict TEXT NOT NULL CHECK (verdict IN ('APPROVE', 'REVISE', 'REJECT', 'CIO_COMMENT', 'CIO_VETO')),
+                    confidence {float_type},
+                    rationale TEXT,
+                    gaps_json {json_type},
+                    created_at {ts_type} NOT NULL
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_citations} (
+                    citation_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    revision_id TEXT REFERENCES {t_revisions}(revision_id) ON DELETE SET NULL,
+                    reply_id TEXT REFERENCES {t_replies}(reply_id) ON DELETE SET NULL,
+                    tool TEXT NOT NULL,
+                    symbol TEXT,
+                    captured_at {ts_type} NOT NULL,
+                    key_metrics_json {json_type},
+                    summary TEXT
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_desk_runs} (
+                    run_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    round_num INTEGER NOT NULL,
+                    logical_desk TEXT NOT NULL,
+                    physical_provider TEXT NOT NULL,
+                    failover_from TEXT,
+                    failover_reason TEXT,
+                    is_same_provider_subagent {bool_type} NOT NULL DEFAULT {bool_false},
+                    status TEXT NOT NULL,
+                    latency_ms INTEGER,
+                    created_at {ts_type} NOT NULL
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_ic_memory} (
+                    memory_id TEXT PRIMARY KEY,
+                    thread_id TEXT REFERENCES {t_threads}(thread_id) ON DELETE SET NULL,
+                    symbol TEXT,
+                    strategy_name TEXT,
+                    outcome TEXT NOT NULL CHECK (outcome IN ('WIN', 'LOSS', 'KILLED', 'LESSON')),
+                    pnl_usd {float_type},
+                    summary TEXT NOT NULL,
+                    lessons_json {json_type},
+                    tags_json {json_type},
+                    created_at {ts_type} NOT NULL
+                )
+                """.strip(),
+                # v2 indexes
                 f"CREATE INDEX IF NOT EXISTS idx_council_sessions_started_at ON {t_sessions} (started_at DESC)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_proposals_session ON {t_proposals} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_critiques_proposal ON {t_critiques} (proposal_id)",
@@ -347,6 +455,19 @@ class CouncilStore:
                 f"CREATE INDEX IF NOT EXISTS idx_policy_verdicts_session ON {t_verdicts} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_execution_records_proposal ON {t_executions} (proposal_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_execution_records_session ON {t_executions} (session_id)",
+                # v3 indexes
+                f"CREATE INDEX IF NOT EXISTS idx_research_threads_status ON {t_threads} (status)",
+                f"CREATE INDEX IF NOT EXISTS idx_research_threads_symbol ON {t_threads} (symbol)",
+                f"CREATE INDEX IF NOT EXISTS idx_research_threads_session ON {t_threads} (session_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_research_threads_updated_at ON {t_threads} (updated_at DESC)",
+                f"CREATE INDEX IF NOT EXISTS idx_memo_revisions_thread ON {t_revisions} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_thread_replies_thread ON {t_replies} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_research_citations_thread ON {t_citations} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_research_citations_symbol ON {t_citations} (symbol)",
+                f"CREATE INDEX IF NOT EXISTS idx_desk_runs_thread ON {t_desk_runs} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_ic_memory_thread ON {t_ic_memory} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_ic_memory_symbol ON {t_ic_memory} (symbol)",
+                f"CREATE INDEX IF NOT EXISTS idx_ic_memory_outcome ON {t_ic_memory} (outcome)",
             ]
         )
         return stmts
@@ -835,8 +956,687 @@ class CouncilStore:
         session["proposals"] = proposals
         return session
 
+    # ------------------------------------------------------------------
+    # v3 Persistent Multi-Round IC Thread Store — Write operations
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_thread_status(status: str) -> str:
+        if not isinstance(status, str):
+            raise ValueError(
+                f"Invalid thread status {status!r}; must be one of {sorted(THREAD_STATUSES)}"
+            )
+        normalized = status.strip().upper()
+        if normalized not in THREAD_STATUSES:
+            raise ValueError(
+                f"Invalid thread status {status!r}; must be one of {sorted(THREAD_STATUSES)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_reply_verdict(verdict: str) -> str:
+        if not isinstance(verdict, str):
+            raise ValueError(
+                f"Invalid reply verdict {verdict!r}; must be one of {sorted(REPLY_VERDICTS)}"
+            )
+        normalized = verdict.strip().upper()
+        if normalized not in REPLY_VERDICTS:
+            raise ValueError(
+                f"Invalid reply verdict {verdict!r}; must be one of {sorted(REPLY_VERDICTS)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_memo_kind(memo_kind: str) -> str:
+        if not isinstance(memo_kind, str):
+            raise ValueError(
+                f"Invalid memo kind {memo_kind!r}; must be one of {sorted(MEMO_KINDS)}"
+            )
+        normalized = memo_kind.strip().lower()
+        if normalized not in MEMO_KINDS:
+            raise ValueError(
+                f"Invalid memo kind {memo_kind!r}; must be one of {sorted(MEMO_KINDS)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_ic_outcome(outcome: str) -> str:
+        if not isinstance(outcome, str):
+            raise ValueError(
+                f"Invalid IC memory outcome {outcome!r}; must be one of {sorted(IC_MEMORY_OUTCOMES)}"
+            )
+        normalized = outcome.strip().upper()
+        if normalized not in IC_MEMORY_OUTCOMES:
+            raise ValueError(
+                f"Invalid IC memory outcome {outcome!r}; must be one of {sorted(IC_MEMORY_OUTCOMES)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _normalize_symbol(symbol: str | None) -> str | None:
+        if symbol is None:
+            return None
+        cleaned = symbol.strip().upper()
+        return cleaned or None
+
+    def create_thread(
+        self,
+        title: str,
+        originating_desk: str,
+        *,
+        memo_kind: str = "trade_pick",
+        symbol: str | None = None,
+        session_id: str | None = None,
+        status: str = "OPEN",
+        current_round: int = 1,
+        latest_revision_id: str | None = None,
+        policy_audit: Any = None,
+        execution_audit: Any = None,
+        thread_id: str | None = None,
+        created_at: str | None = None,
+        updated_at: str | None = None,
+    ) -> str:
+        """Create a new persistent v3 IC research thread and return its thread_id."""
+        normalized_status = self._validate_thread_status(status)
+        normalized_kind = self._validate_memo_kind(memo_kind)
+        if current_round < 1:
+            raise ValueError(f"current_round must be >= 1, got {current_round}")
+        tid = thread_id or str(uuid.uuid4())
+        created_ts = created_at or _utc_now_iso()
+        updated_ts = updated_at or created_ts
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('research_threads')}
+                (thread_id, session_id, title, symbol, memo_kind, originating_desk,
+                 status, current_round, latest_revision_id, policy_audit_json,
+                 execution_audit_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params = (
+            tid,
+            session_id,
+            title,
+            self._normalize_symbol(symbol),
+            normalized_kind,
+            originating_desk,
+            normalized_status,
+            current_round,
+            latest_revision_id,
+            _to_json_str(policy_audit),
+            _to_json_str(execution_audit),
+            created_ts,
+            updated_ts,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+        return tid
+
+    def update_thread_status(
+        self,
+        thread_id: str,
+        status: str,
+        *,
+        current_round: int | None = None,
+        latest_revision_id: str | None = None,
+        policy_audit: Any = _UNSET,
+        execution_audit: Any = _UNSET,
+        updated_at: str | None = None,
+    ) -> bool:
+        """Update a research thread's status and optional round/revision/audit fields."""
+        normalized_status = self._validate_thread_status(status)
+        if current_round is not None and current_round < 1:
+            raise ValueError(f"current_round must be >= 1, got {current_round}")
+        ts = updated_at or _utc_now_iso()
+        set_clauses = ["status = ?", "updated_at = ?"]
+        params: list[Any] = [normalized_status, ts]
+        if current_round is not None:
+            set_clauses.append("current_round = ?")
+            params.append(current_round)
+        if latest_revision_id is not None:
+            set_clauses.append("latest_revision_id = ?")
+            params.append(latest_revision_id)
+        if policy_audit is not _UNSET:
+            set_clauses.append("policy_audit_json = ?")
+            params.append(_to_json_str(policy_audit))
+        if execution_audit is not _UNSET:
+            set_clauses.append("execution_audit_json = ?")
+            params.append(_to_json_str(execution_audit))
+        params.append(thread_id)
+        sql = self._prepare_sql(
+            f"""
+            UPDATE {self._table('research_threads')}
+            SET {", ".join(set_clauses)}
+            WHERE thread_id = ?
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, tuple(params))
+            rowcount = getattr(cur, "rowcount", 1)
+            return rowcount is None or rowcount > 0
+
+    def save_memo_revision(
+        self,
+        thread_id: str,
+        version_num: int,
+        desk_id: str,
+        thesis: str,
+        *,
+        memo_kind: str = "trade_pick",
+        evidence: Any = None,
+        trade_params: Any = None,
+        bear_case: str | None = None,
+        changes_summary: str | None = None,
+        revision_id: str | None = None,
+        created_at: str | None = None,
+        update_thread: bool = True,
+    ) -> str:
+        """Persist a versioned memo revision and optionally advance thread.latest_revision_id."""
+        if version_num < 1:
+            raise ValueError(f"version_num must be >= 1, got {version_num}")
+        normalized_kind = self._validate_memo_kind(memo_kind)
+        rid = revision_id or str(uuid.uuid4())
+        ts = created_at or _utc_now_iso()
+        sql_insert = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('memo_revisions')}
+                (revision_id, thread_id, version_num, desk_id, memo_kind, thesis,
+                 evidence_json, trade_params_json, bear_case, changes_summary, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params_insert = (
+            rid,
+            thread_id,
+            version_num,
+            desk_id,
+            normalized_kind,
+            thesis,
+            _to_json_str(evidence),
+            _to_json_str(trade_params),
+            bear_case,
+            changes_summary,
+            ts,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql_insert, params_insert)
+            if update_thread:
+                sql_update = self._prepare_sql(
+                    f"""
+                    UPDATE {self._table('research_threads')}
+                    SET latest_revision_id = ?, updated_at = ?
+                    WHERE thread_id = ?
+                    """
+                )
+                cur.execute(sql_update, (rid, ts, thread_id))
+        return rid
+
+    def save_research_citation(
+        self,
+        thread_id: str,
+        tool: str,
+        *,
+        revision_id: str | None = None,
+        reply_id: str | None = None,
+        symbol: str | None = None,
+        captured_at: str | None = None,
+        key_metrics: Any = None,
+        summary: str | None = None,
+        citation_id: str | None = None,
+    ) -> str:
+        """Persist a research tool citation linked to a thread (and optional revision/reply)."""
+        cid = citation_id or str(uuid.uuid4())
+        ts = captured_at or _utc_now_iso()
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('research_citations')}
+                (citation_id, thread_id, revision_id, reply_id, tool, symbol,
+                 captured_at, key_metrics_json, summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params = (
+            cid,
+            thread_id,
+            revision_id,
+            reply_id,
+            tool,
+            self._normalize_symbol(symbol),
+            ts,
+            _to_json_str(key_metrics),
+            summary,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+        return cid
+
+    def save_desk_run(
+        self,
+        thread_id: str,
+        round_num: int,
+        logical_desk: str,
+        physical_provider: str,
+        *,
+        failover_from: str | None = None,
+        failover_reason: str | None = None,
+        is_same_provider_subagent: bool = False,
+        status: str = "completed",
+        latency_ms: int | None = None,
+        run_id: str | None = None,
+        created_at: str | None = None,
+    ) -> str:
+        """Persist a desk execution run record, including provider failover metadata."""
+        if round_num < 1:
+            raise ValueError(f"round_num must be >= 1, got {round_num}")
+        rid = run_id or str(uuid.uuid4())
+        ts = created_at or _utc_now_iso()
+        subagent_val: Any = (
+            bool(is_same_provider_subagent)
+            if self.backend == "postgres"
+            else int(bool(is_same_provider_subagent))
+        )
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('desk_runs')}
+                (run_id, thread_id, round_num, logical_desk, physical_provider,
+                 failover_from, failover_reason, is_same_provider_subagent,
+                 status, latency_ms, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params = (
+            rid,
+            thread_id,
+            round_num,
+            logical_desk,
+            physical_provider,
+            failover_from,
+            failover_reason,
+            subagent_val,
+            status,
+            latency_ms,
+            ts,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+        return rid
+
+    def save_thread_reply(
+        self,
+        thread_id: str,
+        round_num: int,
+        desk_id: str,
+        verdict: str,
+        *,
+        revision_id: str | None = None,
+        confidence: float | None = None,
+        rationale: str | None = None,
+        gaps: Sequence[Any] | Any = None,
+        reply_id: str | None = None,
+        created_at: str | None = None,
+    ) -> str:
+        """Persist a peer/CIO reply and verdict on a research thread."""
+        if round_num < 1:
+            raise ValueError(f"round_num must be >= 1, got {round_num}")
+        normalized_verdict = self._validate_reply_verdict(verdict)
+        rid = reply_id or str(uuid.uuid4())
+        ts = created_at or _utc_now_iso()
+        gaps_payload = list(gaps) if isinstance(gaps, (list, tuple)) else gaps
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('thread_replies')}
+                (reply_id, thread_id, revision_id, round_num, desk_id, verdict,
+                 confidence, rationale, gaps_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params = (
+            rid,
+            thread_id,
+            revision_id,
+            round_num,
+            desk_id,
+            normalized_verdict,
+            confidence,
+            rationale,
+            _to_json_str(gaps_payload),
+            ts,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+        return rid
+
+    def save_ic_memory(
+        self,
+        outcome: str,
+        summary: str,
+        *,
+        thread_id: str | None = None,
+        symbol: str | None = None,
+        strategy_name: str | None = None,
+        pnl_usd: float | None = None,
+        lessons: Sequence[Any] | Any = None,
+        tags: Sequence[Any] | Any = None,
+        memory_id: str | None = None,
+        created_at: str | None = None,
+    ) -> str:
+        """Persist an institutional IC memory entry (WIN, LOSS, KILLED, or LESSON)."""
+        normalized_outcome = self._validate_ic_outcome(outcome)
+        mid = memory_id or str(uuid.uuid4())
+        ts = created_at or _utc_now_iso()
+        lessons_payload = list(lessons) if isinstance(lessons, (list, tuple)) else lessons
+        tags_payload = list(tags) if isinstance(tags, (list, tuple)) else tags
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('ic_memory')}
+                (memory_id, thread_id, symbol, strategy_name, outcome, pnl_usd,
+                 summary, lessons_json, tags_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        params = (
+            mid,
+            thread_id,
+            self._normalize_symbol(symbol),
+            strategy_name,
+            normalized_outcome,
+            pnl_usd,
+            summary,
+            _to_json_str(lessons_payload),
+            _to_json_str(tags_payload),
+            ts,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+        return mid
+
+    # ------------------------------------------------------------------
+    # v3 Persistent Multi-Round IC Thread Store — Query operations
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _hydrate_thread(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "thread_id": row["thread_id"],
+            "session_id": row["session_id"],
+            "title": row["title"],
+            "symbol": row["symbol"],
+            "memo_kind": row["memo_kind"],
+            "originating_desk": row["originating_desk"],
+            "status": row["status"],
+            "current_round": row["current_round"],
+            "latest_revision_id": row["latest_revision_id"],
+            "policy_audit_json": _to_json_str(row["policy_audit_json"]),
+            "policy_audit": _from_json(row["policy_audit_json"]),
+            "execution_audit_json": _to_json_str(row["execution_audit_json"]),
+            "execution_audit": _from_json(row["execution_audit_json"]),
+            "created_at": _normalize_ts(row["created_at"]),
+            "updated_at": _normalize_ts(row["updated_at"]),
+        }
+
+    @staticmethod
+    def _hydrate_memo_revision(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "revision_id": row["revision_id"],
+            "thread_id": row["thread_id"],
+            "version_num": row["version_num"],
+            "desk_id": row["desk_id"],
+            "memo_kind": row["memo_kind"],
+            "thesis": row["thesis"],
+            "evidence_json": _to_json_str(row["evidence_json"]),
+            "evidence": _from_json(row["evidence_json"]),
+            "trade_params_json": _to_json_str(row["trade_params_json"]),
+            "trade_params": _from_json(row["trade_params_json"]),
+            "bear_case": row["bear_case"],
+            "changes_summary": row["changes_summary"],
+            "created_at": _normalize_ts(row["created_at"]),
+        }
+
+    @staticmethod
+    def _hydrate_research_citation(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "citation_id": row["citation_id"],
+            "thread_id": row["thread_id"],
+            "revision_id": row["revision_id"],
+            "reply_id": row["reply_id"],
+            "tool": row["tool"],
+            "symbol": row["symbol"],
+            "captured_at": _normalize_ts(row["captured_at"]),
+            "key_metrics_json": _to_json_str(row["key_metrics_json"]),
+            "key_metrics": _from_json(row["key_metrics_json"]),
+            "summary": row["summary"],
+        }
+
+    @staticmethod
+    def _hydrate_desk_run(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "run_id": row["run_id"],
+            "thread_id": row["thread_id"],
+            "round_num": row["round_num"],
+            "logical_desk": row["logical_desk"],
+            "physical_provider": row["physical_provider"],
+            "failover_from": row["failover_from"],
+            "failover_reason": row["failover_reason"],
+            "is_same_provider_subagent": bool(row["is_same_provider_subagent"]),
+            "status": row["status"],
+            "latency_ms": row["latency_ms"],
+            "created_at": _normalize_ts(row["created_at"]),
+        }
+
+    @staticmethod
+    def _hydrate_thread_reply(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "reply_id": row["reply_id"],
+            "thread_id": row["thread_id"],
+            "revision_id": row["revision_id"],
+            "round_num": row["round_num"],
+            "desk_id": row["desk_id"],
+            "verdict": row["verdict"],
+            "confidence": row["confidence"],
+            "rationale": row["rationale"],
+            "gaps_json": _to_json_str(row["gaps_json"]),
+            "gaps": _from_json(row["gaps_json"]),
+            "created_at": _normalize_ts(row["created_at"]),
+        }
+
+    @staticmethod
+    def _hydrate_ic_memory(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "memory_id": row["memory_id"],
+            "thread_id": row["thread_id"],
+            "symbol": row["symbol"],
+            "strategy_name": row["strategy_name"],
+            "outcome": row["outcome"],
+            "pnl_usd": row["pnl_usd"],
+            "summary": row["summary"],
+            "lessons_json": _to_json_str(row["lessons_json"]),
+            "lessons": _from_json(row["lessons_json"]),
+            "tags_json": _to_json_str(row["tags_json"]),
+            "tags": _from_json(row["tags_json"]),
+            "created_at": _normalize_ts(row["created_at"]),
+        }
+
+    def list_threads(
+        self,
+        status: str | None = None,
+        limit: int = 50,
+        *,
+        symbol: str | None = None,
+        session_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List research threads ordered most-recently-updated first."""
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+        where_clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            where_clauses.append("status = ?")
+            params.append(self._validate_thread_status(status))
+        if symbol is not None:
+            where_clauses.append("symbol = ?")
+            params.append(self._normalize_symbol(symbol))
+        if session_id is not None:
+            where_clauses.append("session_id = ?")
+            params.append(session_id)
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        params.append(limit)
+        sql = self._prepare_sql(
+            f"""
+            SELECT thread_id, session_id, title, symbol, memo_kind, originating_desk,
+                   status, current_round, latest_revision_id, policy_audit_json,
+                   execution_audit_json, created_at, updated_at
+            FROM {self._table('research_threads')}
+            {where_sql}
+            ORDER BY updated_at DESC, created_at DESC, thread_id DESC
+            LIMIT ?
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+            return [self._hydrate_thread(_row_to_dict(cur, r)) for r in rows]
+
+    def get_thread_detail(self, thread_id: str) -> dict[str, Any] | None:
+        """Fetch a research thread with nested revisions, replies, citations, and desk_runs."""
+        sql_thread = self._prepare_sql(
+            f"""
+            SELECT thread_id, session_id, title, symbol, memo_kind, originating_desk,
+                   status, current_round, latest_revision_id, policy_audit_json,
+                   execution_audit_json, created_at, updated_at
+            FROM {self._table('research_threads')}
+            WHERE thread_id = ?
+            """
+        )
+        sql_revisions = self._prepare_sql(
+            f"""
+            SELECT revision_id, thread_id, version_num, desk_id, memo_kind, thesis,
+                   evidence_json, trade_params_json, bear_case, changes_summary, created_at
+            FROM {self._table('memo_revisions')}
+            WHERE thread_id = ?
+            ORDER BY version_num ASC, created_at ASC, revision_id ASC
+            """
+        )
+        sql_replies = self._prepare_sql(
+            f"""
+            SELECT reply_id, thread_id, revision_id, round_num, desk_id, verdict,
+                   confidence, rationale, gaps_json, created_at
+            FROM {self._table('thread_replies')}
+            WHERE thread_id = ?
+            ORDER BY round_num ASC, created_at ASC, reply_id ASC
+            """
+        )
+        sql_citations = self._prepare_sql(
+            f"""
+            SELECT citation_id, thread_id, revision_id, reply_id, tool, symbol,
+                   captured_at, key_metrics_json, summary
+            FROM {self._table('research_citations')}
+            WHERE thread_id = ?
+            ORDER BY captured_at ASC, citation_id ASC
+            """
+        )
+        sql_desk_runs = self._prepare_sql(
+            f"""
+            SELECT run_id, thread_id, round_num, logical_desk, physical_provider,
+                   failover_from, failover_reason, is_same_provider_subagent,
+                   status, latency_ms, created_at
+            FROM {self._table('desk_runs')}
+            WHERE thread_id = ?
+            ORDER BY round_num ASC, created_at ASC, run_id ASC
+            """
+        )
+
+        with self._transaction() as cur:
+            cur.execute(sql_thread, (thread_id,))
+            thread_row = cur.fetchone()
+            if thread_row is None:
+                return None
+            thread = self._hydrate_thread(_row_to_dict(cur, thread_row))
+
+            cur.execute(sql_revisions, (thread_id,))
+            revisions = [self._hydrate_memo_revision(_row_to_dict(cur, r)) for r in cur.fetchall()]
+
+            cur.execute(sql_replies, (thread_id,))
+            replies = [self._hydrate_thread_reply(_row_to_dict(cur, r)) for r in cur.fetchall()]
+
+            cur.execute(sql_citations, (thread_id,))
+            citations = [
+                self._hydrate_research_citation(_row_to_dict(cur, r)) for r in cur.fetchall()
+            ]
+
+            cur.execute(sql_desk_runs, (thread_id,))
+            desk_runs = [self._hydrate_desk_run(_row_to_dict(cur, r)) for r in cur.fetchall()]
+
+        thread["revisions"] = revisions
+        thread["replies"] = replies
+        thread["citations"] = citations
+        thread["desk_runs"] = desk_runs
+        return thread
+
+    def query_ic_memory(
+        self,
+        *,
+        symbol: str | None = None,
+        strategy_name: str | None = None,
+        outcome: str | None = None,
+        tag: str | None = None,
+        thread_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Query institutional IC memory with optional symbol, strategy, outcome, tag, and thread filters."""
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+        where_clauses: list[str] = []
+        params: list[Any] = []
+        if symbol is not None:
+            where_clauses.append("symbol = ?")
+            params.append(self._normalize_symbol(symbol))
+        if strategy_name is not None:
+            where_clauses.append("strategy_name = ?")
+            params.append(strategy_name)
+        if outcome is not None:
+            where_clauses.append("outcome = ?")
+            params.append(self._validate_ic_outcome(outcome))
+        if thread_id is not None:
+            where_clauses.append("thread_id = ?")
+            params.append(thread_id)
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+        limit_sql = ""
+        if tag is None:
+            limit_sql = "LIMIT ?"
+            params.append(limit)
+
+        sql = self._prepare_sql(
+            f"""
+            SELECT memory_id, thread_id, symbol, strategy_name, outcome, pnl_usd,
+                   summary, lessons_json, tags_json, created_at
+            FROM {self._table('ic_memory')}
+            {where_sql}
+            ORDER BY created_at DESC, memory_id DESC
+            {limit_sql}
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, tuple(params))
+            rows = [self._hydrate_ic_memory(_row_to_dict(cur, r)) for r in cur.fetchall()]
+
+        if tag is not None:
+            needle = tag.strip().lower()
+            filtered = [
+                row
+                for row in rows
+                if isinstance(row["tags"], list)
+                and any(isinstance(t, str) and t.strip().lower() == needle for t in row["tags"])
+            ]
+            return filtered[:limit]
+        return rows
+
 
 __all__ = [
     "CouncilStore",
+    "IC_MEMORY_OUTCOMES",
+    "MEMO_KINDS",
+    "REPLY_VERDICTS",
+    "THREAD_STATUSES",
     "VALID_VOTE_VERDICTS",
 ]
