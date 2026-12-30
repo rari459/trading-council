@@ -811,3 +811,298 @@ def test_proposal_to_order_intent_mapping() -> None:
     assert intent.bid_price == 1.00
     assert intent.ask_price == 1.05
     assert intent.trade_date == date(2026, 12, 30)
+
+
+# ---------------------------------------------------------------------------
+# 6. Hardening regressions (NEU-171 / NEU-170 follow-ups)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad_run_date",
+    [
+        "not-a-date",
+        "2026-13-45",
+        "20261230",
+        "2026-12-30T10:00:00Z",
+        "",
+        "   ",
+        20261230,
+    ],
+)
+def test_malformed_run_date_raises_value_error_without_creating_session(
+    bad_run_date: Any,
+) -> None:
+    store = _new_store()
+    providers = MockCouncilProviders(
+        pitches={"gemini": [_make_proposal("gemini", "AAPL")]}
+    )
+    engine = DeliberationEngine(providers, store)
+
+    with pytest.raises(ValueError, match="run_date"):
+        engine.run_session(
+            snapshot={"equity_usd": 1000.0},
+            account_state=_healthy_account(),
+            run_date=bad_run_date,
+        )
+
+    assert store.list_sessions() == []
+
+
+def test_non_sequence_and_str_bytes_payloads_record_single_provider_error() -> None:
+    store = _new_store()
+
+    class BadPayloadProviders:
+        providers = SUPPORTED_PROVIDERS
+
+        def run_pitch(
+            self,
+            agent_name: str,
+            snapshot: Mapping[str, Any],
+            *,
+            max_proposals: int = 3,
+            timeout_seconds: float | None = None,
+        ) -> ProviderCallResult:
+            if agent_name == "gemini":
+                # str is a Sequence in Python; must NOT iterate character-by-character
+                return ProviderCallResult(
+                    agent_name=agent_name,
+                    ok=True,
+                    parsed_payload="NVDA",
+                    raw_output='"NVDA"',
+                    error=None,
+                    duration_ms=1.0,
+                )
+            if agent_name == "codex":
+                # dict is not a Sequence; must record a single error instead of silently []
+                return ProviderCallResult(
+                    agent_name=agent_name,
+                    ok=True,
+                    parsed_payload={"ticker": "MSFT"},
+                    raw_output='{"ticker": "MSFT"}',
+                    error=None,
+                    duration_ms=1.0,
+                )
+            return ProviderCallResult(
+                agent_name=agent_name,
+                ok=True,
+                parsed_payload=[_make_proposal("claude", "AMD")],
+                raw_output="[]",
+                error=None,
+                duration_ms=1.0,
+            )
+
+        def run_critique(
+            self,
+            voter_agent: str,
+            proposals: Sequence[TradeProposal | Mapping[str, Any]]
+            | Mapping[str, TradeProposal | Mapping[str, Any]],
+            *,
+            snapshot: Mapping[str, Any] | None = None,
+            timeout_seconds: float | None = None,
+        ) -> ProviderCallResult:
+            if voter_agent == "gemini":
+                return ProviderCallResult(
+                    agent_name=voter_agent,
+                    ok=True,
+                    parsed_payload=b"APPROVE",
+                    raw_output="APPROVE",
+                    error=None,
+                    duration_ms=1.0,
+                )
+            if voter_agent == "codex":
+                return ProviderCallResult(
+                    agent_name=voter_agent,
+                    ok=True,
+                    parsed_payload=None,
+                    raw_output="null",
+                    error=None,
+                    duration_ms=1.0,
+                )
+            return ProviderCallResult(
+                agent_name=voter_agent,
+                ok=True,
+                parsed_payload=[],
+                raw_output="[]",
+                error=None,
+                duration_ms=1.0,
+            )
+
+    engine = DeliberationEngine(BadPayloadProviders(), store)
+    result = engine.run_session(
+        snapshot={"equity_usd": 1000.0},
+        account_state=_healthy_account(),
+        run_date="2026-12-30",
+    )
+
+    assert result.status == "partial"
+    # gemini: 1 Round 1 str error + 1 Round 2 bytes error (never per-character!)
+    assert len(result.provider_errors["gemini"]) == 2
+    assert "Invalid Round 1 payload type" in result.provider_errors["gemini"][0]
+    assert "Invalid Round 2 payload type" in result.provider_errors["gemini"][1]
+    # codex: 1 Round 1 dict error + 1 Round 2 None error
+    assert len(result.provider_errors["codex"]) == 2
+    assert "Invalid Round 1 payload type" in result.provider_errors["codex"][0]
+    assert "Invalid Round 2 payload type" in result.provider_errors["codex"][1]
+    assert "claude" not in result.provider_errors
+    assert len(result.outcomes) == 1
+    assert result.outcomes[0].proposal.ticker == "AMD"
+
+
+def test_session_result_to_dict_is_strictly_json_serializable() -> None:
+    store = _new_store()
+    providers = MockCouncilProviders(
+        pitches={
+            "gemini": [_make_proposal("gemini", "NVDA", notional_usd=150.0, risk_usd=20.0)],
+            "codex": [],
+            "claude": [],
+        }
+    )
+    engine = DeliberationEngine(providers, store)
+    result = engine.run_session(
+        snapshot={"equity_usd": 1000.0},
+        account_state=_healthy_account(),
+        run_date="2026-12-30",
+    )
+
+    payload = result.to_dict()
+    encoded = json.dumps(payload)  # Must succeed without custom default= serializer
+    decoded = json.loads(encoded)
+
+    assert len(decoded["outcomes"]) == 1
+    intent_dict = decoded["outcomes"][0]["order_intent"]
+    assert intent_dict is not None
+    assert intent_dict["ticker"] == "NVDA"
+    assert intent_dict["sleeve"] == "active"
+    assert intent_dict["instrument"] == "stock"
+    assert intent_dict["trade_date"] == "2026-12-30"
+    # Verify plain str (not Enum) in raw dict before JSON round-trip
+    raw_intent = payload["outcomes"][0]["order_intent"]
+    assert type(raw_intent["sleeve"]) is str
+    assert type(raw_intent["instrument"]) is str
+    assert type(raw_intent["trade_date"]) is str
+
+
+def test_mid_session_exception_marks_session_failed_before_reraising() -> None:
+    store = _new_store()
+    providers = MockCouncilProviders(
+        pitches={
+            "gemini": [_make_proposal("gemini", "NVDA", notional_usd=150.0, risk_usd=20.0)],
+            "codex": [],
+            "claude": [],
+        }
+    )
+
+    class FailingPolicyEngine(PolicyEngine):
+        def evaluate(self, intent: Any, account: Any) -> Any:
+            raise RuntimeError("boom mid-session")
+
+    engine = DeliberationEngine(providers, store, policy_engine=FailingPolicyEngine())
+    with pytest.raises(RuntimeError, match="boom mid-session"):
+        engine.run_session(
+            snapshot={"equity_usd": 1000.0},
+            account_state=_healthy_account(),
+            run_date="2026-12-30",
+        )
+
+    sessions = store.list_sessions()
+    assert len(sessions) == 1
+    assert sessions[0]["status"] == "failed"
+    assert sessions[0]["completed_at"] is not None
+    assert "unhandled_error: boom mid-session" in (sessions[0]["summary"] or "")
+
+
+def test_dict_payloads_with_spoofed_or_invalid_agent_names_are_enforced() -> None:
+    store = _new_store()
+
+    class SpoofingDictProviders:
+        providers = SUPPORTED_PROVIDERS
+
+        def run_pitch(
+            self,
+            agent_name: str,
+            snapshot: Mapping[str, Any],
+            *,
+            max_proposals: int = 3,
+            timeout_seconds: float | None = None,
+        ) -> ProviderCallResult:
+            if agent_name == "gemini":
+                prop_dict = _make_proposal("gemini", "NVDA").to_dict()
+                prop_dict["agent_name"] = "claude"  # spoofed peer name
+                return ProviderCallResult(
+                    agent_name=agent_name,
+                    ok=True,
+                    parsed_payload=[prop_dict],
+                    raw_output="[]",
+                    error=None,
+                    duration_ms=1.0,
+                )
+            if agent_name == "codex":
+                prop_dict = _make_proposal("codex", "MSFT").to_dict()
+                prop_dict["agent_name"] = 12345  # malformed non-str agent_name
+                return ProviderCallResult(
+                    agent_name=agent_name,
+                    ok=True,
+                    parsed_payload=[prop_dict],
+                    raw_output="[]",
+                    error=None,
+                    duration_ms=1.0,
+                )
+            return ProviderCallResult(
+                agent_name=agent_name,
+                ok=True,
+                parsed_payload=[],
+                raw_output="[]",
+                error=None,
+                duration_ms=1.0,
+            )
+
+        def run_critique(
+            self,
+            voter_agent: str,
+            proposals: Sequence[TradeProposal | Mapping[str, Any]]
+            | Mapping[str, TradeProposal | Mapping[str, Any]],
+            *,
+            snapshot: Mapping[str, Any] | None = None,
+            timeout_seconds: float | None = None,
+        ) -> ProviderCallResult:
+            assert isinstance(proposals, Mapping)
+            votes: list[dict[str, Any]] = []
+            for pid, prop in proposals.items():
+                if isinstance(prop, TradeProposal) and prop.agent_name != voter_agent:
+                    votes.append(
+                        {
+                            "proposal_id": pid,
+                            # Spoofed/malformed voter_agent must be overridden to voter_agent
+                            "voter_agent": "gemini" if voter_agent == "codex" else "   ",
+                            "verdict": "APPROVE",
+                            "confidence": 0.9,
+                            "critique": f"{voter_agent} critiqued {prop.ticker}",
+                            "rationale": "Solid setup",
+                        }
+                    )
+            return ProviderCallResult(
+                agent_name=voter_agent,
+                ok=True,
+                parsed_payload=votes,
+                raw_output="[]",
+                error=None,
+                duration_ms=1.0,
+            )
+
+    engine = DeliberationEngine(SpoofingDictProviders(), store)
+    result = engine.run_session(
+        snapshot={"equity_usd": 1000.0},
+        account_state=_healthy_account(),
+        run_date="2026-12-30",
+    )
+
+    assert result.status == "completed"
+    assert result.provider_errors == {}
+    by_ticker = {o.proposal.ticker: o for o in result.outcomes}
+    assert by_ticker["NVDA"].proposal.agent_name == "gemini"
+    assert by_ticker["NVDA"].consensus_approvals == 3
+    assert {c.voter_agent for c in by_ticker["NVDA"].critiques} == {"codex", "claude"}
+    assert by_ticker["MSFT"].proposal.agent_name == "codex"
+    assert by_ticker["MSFT"].consensus_approvals == 3
+    assert {c.voter_agent for c in by_ticker["MSFT"].critiques} == {"gemini", "claude"}

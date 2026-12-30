@@ -21,6 +21,7 @@ Pure-Python domain module (zero ``neuros`` imports) orchestrating:
 from __future__ import annotations
 
 import math
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -100,11 +101,33 @@ def required_consensus_approvals(council_size: int) -> int:
     return math.ceil(council_size * 2 / 3)
 
 
-def _parse_iso_date(run_date: str) -> date | None:
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_iso_date(run_date: str) -> date:
+    """Strictly validate an ISO-8601 ``YYYY-MM-DD`` date string (fail-closed)."""
+    if not isinstance(run_date, str):
+        raise ValueError(
+            f"run_date must be an ISO-8601 YYYY-MM-DD string, got {type(run_date).__name__}"
+        )
+    cleaned = run_date.strip()
+    if not _ISO_DATE_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"run_date must be an ISO-8601 YYYY-MM-DD string, got {run_date!r}"
+        )
     try:
-        return date.fromisoformat(run_date.strip()[:10])
-    except (ValueError, AttributeError):
-        return None
+        return date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError(
+            f"run_date must be a valid ISO-8601 YYYY-MM-DD date, got {run_date!r}"
+        ) from exc
+
+
+def _is_valid_payload_sequence(payload: Any) -> bool:
+    """Return True iff *payload* is a non-string/bytes Sequence."""
+    return isinstance(payload, Sequence) and not isinstance(
+        payload, (str, bytes, bytearray)
+    )
 
 
 def _advance_account_state(account: AccountState, intent: OrderIntent) -> AccountState:
@@ -168,6 +191,18 @@ class ProposalOutcome:
                     for v in self.policy_decision.violations
                 ],
             }
+        order_intent_dict: dict[str, Any] | None = None
+        if self.order_intent is not None:
+            order_intent_dict = {
+                **asdict(self.order_intent),
+                "sleeve": self.order_intent.sleeve.value,
+                "instrument": self.order_intent.instrument.value,
+                "trade_date": (
+                    self.order_intent.trade_date.isoformat()
+                    if self.order_intent.trade_date is not None
+                    else None
+                ),
+            }
         return {
             "proposal_id": self.proposal_id,
             "proposal": self.proposal.to_dict(),
@@ -176,7 +211,7 @@ class ProposalOutcome:
             "consensus_total": self.consensus_total,
             "required_approvals": self.required_approvals,
             "consensus_passed": self.consensus_passed,
-            "order_intent": asdict(self.order_intent) if self.order_intent is not None else None,
+            "order_intent": order_intent_dict,
             "policy_decision": decision_dict,
             "policy_verdict_id": self.policy_verdict_id,
             "approved_for_execution": self.approved_for_execution,
@@ -413,8 +448,12 @@ class DeliberationEngine:
         timeout_seconds: float | None = None,
     ) -> SessionResult:
         """Execute a full 3-round deliberation session and persist all artifacts."""
-        effective_run_date = run_date or datetime.now(timezone.utc).date().isoformat()
-        trade_date = _parse_iso_date(effective_run_date)
+        if run_date is None:
+            trade_date = datetime.now(timezone.utc).date()
+        else:
+            trade_date = _parse_iso_date(run_date)
+        effective_run_date = trade_date.isoformat()
+
         agents = self._resolve_agents()
         council_size = len(agents)
         required_approvals = required_consensus_approvals(council_size)
@@ -426,264 +465,293 @@ class DeliberationEngine:
             snapshot=dict(snapshot),
         )
 
-        provider_errors: dict[str, list[str]] = {}
+        try:
+            provider_errors: dict[str, list[str]] = {}
 
-        def _record_error(agent: str, msg: str) -> None:
-            provider_errors.setdefault(agent, []).append(msg)
+            def _record_error(agent: str, msg: str) -> None:
+                provider_errors.setdefault(agent, []).append(msg)
 
-        # ------------------------------------------------------------------
-        # Round 1: Parallel Pitch
-        # ------------------------------------------------------------------
-        pitch_results = self._run_round_1_pitches(agents, snapshot, timeout_seconds)
+            # ------------------------------------------------------------------
+            # Round 1: Parallel Pitch
+            # ------------------------------------------------------------------
+            pitch_results = self._run_round_1_pitches(agents, snapshot, timeout_seconds)
 
-        persisted_proposals: list[tuple[str, TradeProposal]] = []
-        healthy_pitch_agents = 0
+            persisted_proposals: list[tuple[str, TradeProposal]] = []
+            healthy_pitch_agents = 0
 
-        for agent in agents:
-            res = pitch_results[agent]
-            if not res.ok:
-                _record_error(agent, res.error or f"{agent} failed during Round 1 pitch")
-                continue
-
-            healthy_pitch_agents += 1
-            raw_items = res.parsed_payload if isinstance(res.parsed_payload, Sequence) else []
-            for item in list(raw_items)[: self.max_proposals_per_agent]:
-                try:
-                    if isinstance(item, TradeProposal):
-                        proposal = (
-                            replace(item, agent_name=agent)
-                            if item.agent_name != agent
-                            else item
-                        )
-                    elif isinstance(item, Mapping):
-                        proposal = TradeProposal.from_dict(item, default_agent_name=agent)
-                        if proposal.agent_name != agent:
-                            proposal = replace(proposal, agent_name=agent)
-                    else:
-                        raise ValueError(
-                            f"Unsupported proposal payload element: {type(item).__name__}"
-                        )
-                except Exception as exc:
-                    _record_error(agent, f"Invalid Round 1 proposal skipped: {exc}")
+            for agent in agents:
+                res = pitch_results[agent]
+                if not res.ok:
+                    _record_error(agent, res.error or f"{agent} failed during Round 1 pitch")
                     continue
 
-                pid = self.store.save_proposal(
-                    session_id=session_id,
-                    agent_name=proposal.agent_name,
-                    ticker=proposal.ticker,
-                    side=proposal.side,
-                    sleeve=proposal.sleeve,
-                    instrument=proposal.instrument,
-                    thesis=proposal.thesis,
-                    entry_price=proposal.entry_price,
-                    stop_price=proposal.stop_price,
-                    target_price=proposal.target_price,
-                    notional_usd=proposal.notional_usd,
-                    risk_usd=proposal.risk_usd,
-                    horizon=proposal.horizon,
-                    raw=proposal.to_dict(),
-                )
-                persisted_proposals.append((pid, proposal))
-
-        proposals_by_id: dict[str, TradeProposal] = dict(persisted_proposals)
-
-        # ------------------------------------------------------------------
-        # Round 2: Parallel Cross-Critique & Vote
-        # ------------------------------------------------------------------
-        critique_results = self._run_round_2_critiques(
-            agents, proposals_by_id, snapshot, timeout_seconds
-        )
-
-        votes_by_proposal: dict[str, list[CritiqueVote]] = {
-            pid: [] for pid, _ in persisted_proposals
-        }
-        seen_votes: set[tuple[str, str]] = set()
-
-        for voter in agents:
-            res = critique_results[voter]
-            if not res.ok:
-                _record_error(voter, res.error or f"{voter} failed during Round 2 critique")
-                continue
-
-            raw_votes = res.parsed_payload if isinstance(res.parsed_payload, Sequence) else []
-            for item in raw_votes:
-                try:
-                    if isinstance(item, CritiqueVote):
-                        vote = (
-                            replace(item, voter_agent=voter)
-                            if item.voter_agent != voter
-                            else item
-                        )
-                    elif isinstance(item, Mapping):
-                        vote = CritiqueVote.from_dict(item, default_voter_agent=voter)
-                        if vote.voter_agent != voter:
-                            vote = replace(vote, voter_agent=voter)
-                    else:
-                        raise ValueError(
-                            f"Unsupported critique payload element: {type(item).__name__}"
-                        )
-                except Exception as exc:
-                    _record_error(voter, f"Invalid Round 2 critique skipped: {exc}")
+                if not _is_valid_payload_sequence(res.parsed_payload):
+                    _record_error(
+                        agent,
+                        f"Invalid Round 1 payload type for {agent}: expected sequence, got {type(res.parsed_payload).__name__}",
+                    )
                     continue
 
-                target_prop = proposals_by_id.get(vote.proposal_id)
-                if target_prop is None:
+                healthy_pitch_agents += 1
+                raw_items = res.parsed_payload
+                for item in list(raw_items)[: self.max_proposals_per_agent]:
+                    try:
+                        if isinstance(item, TradeProposal):
+                            proposal = (
+                                replace(item, agent_name=agent)
+                                if item.agent_name != agent
+                                else item
+                            )
+                        elif isinstance(item, Mapping):
+                            proposal = TradeProposal.from_dict(
+                                item,
+                                default_agent_name=agent,
+                                enforce_agent_name=True,
+                            )
+                        else:
+                            raise ValueError(
+                                f"Unsupported proposal payload element: {type(item).__name__}"
+                            )
+                    except Exception as exc:
+                        _record_error(agent, f"Invalid Round 1 proposal skipped: {exc}")
+                        continue
+
+                    pid = self.store.save_proposal(
+                        session_id=session_id,
+                        agent_name=proposal.agent_name,
+                        ticker=proposal.ticker,
+                        side=proposal.side,
+                        sleeve=proposal.sleeve,
+                        instrument=proposal.instrument,
+                        thesis=proposal.thesis,
+                        entry_price=proposal.entry_price,
+                        stop_price=proposal.stop_price,
+                        target_price=proposal.target_price,
+                        notional_usd=proposal.notional_usd,
+                        risk_usd=proposal.risk_usd,
+                        horizon=proposal.horizon,
+                        raw=proposal.to_dict(),
+                    )
+                    persisted_proposals.append((pid, proposal))
+
+            proposals_by_id: dict[str, TradeProposal] = dict(persisted_proposals)
+
+            # ------------------------------------------------------------------
+            # Round 2: Parallel Cross-Critique & Vote
+            # ------------------------------------------------------------------
+            critique_results = self._run_round_2_critiques(
+                agents, proposals_by_id, snapshot, timeout_seconds
+            )
+
+            votes_by_proposal: dict[str, list[CritiqueVote]] = {
+                pid: [] for pid, _ in persisted_proposals
+            }
+            seen_votes: set[tuple[str, str]] = set()
+
+            for voter in agents:
+                res = critique_results[voter]
+                if not res.ok:
+                    _record_error(voter, res.error or f"{voter} failed during Round 2 critique")
                     continue
-                if target_prop.agent_name == voter:
-                    # Proposer cannot cast an explicit peer vote on their own pitch.
+
+                if not _is_valid_payload_sequence(res.parsed_payload):
+                    _record_error(
+                        voter,
+                        f"Invalid Round 2 payload type for {voter}: expected sequence, got {type(res.parsed_payload).__name__}",
+                    )
                     continue
-                vote_key = (vote.proposal_id, voter)
-                if vote_key in seen_votes:
-                    continue
-                seen_votes.add(vote_key)
 
-                self.store.save_critique(
-                    session_id=session_id,
-                    proposal_id=vote.proposal_id,
-                    reviewer_agent=voter,
-                    critique_text=vote.critique,
-                )
-                self.store.save_vote(
-                    session_id=session_id,
-                    proposal_id=vote.proposal_id,
-                    voter_agent=voter,
-                    verdict=vote.verdict,
-                    confidence=vote.confidence,
-                    rationale=vote.rationale,
-                )
-                votes_by_proposal[vote.proposal_id].append(vote)
+                raw_votes = res.parsed_payload
+                for item in raw_votes:
+                    try:
+                        if isinstance(item, CritiqueVote):
+                            vote = (
+                                replace(item, voter_agent=voter)
+                                if item.voter_agent != voter
+                                else item
+                            )
+                        elif isinstance(item, Mapping):
+                            vote = CritiqueVote.from_dict(
+                                item,
+                                default_voter_agent=voter,
+                                enforce_voter_agent=True,
+                            )
+                        else:
+                            raise ValueError(
+                                f"Unsupported critique payload element: {type(item).__name__}"
+                            )
+                    except Exception as exc:
+                        _record_error(voter, f"Invalid Round 2 critique skipped: {exc}")
+                        continue
 
-        # ------------------------------------------------------------------
-        # Round 3: Consensus Tally & PolicyEngine Gate
-        # ------------------------------------------------------------------
-        working_account = account_state
-        kill_level = self.policy_engine.get_kill_switch_level(working_account.equity_usd)
-        base_size_mult = (
-            0.5
-            if kill_level == KillSwitchLevel.HALF_SIZE
-            else (0.0 if kill_level == KillSwitchLevel.STOP_NEW_TRADES else 1.0)
-        )
+                    target_prop = proposals_by_id.get(vote.proposal_id)
+                    if target_prop is None:
+                        continue
+                    if target_prop.agent_name == voter:
+                        # Proposer cannot cast an explicit peer vote on their own pitch.
+                        continue
+                    vote_key = (vote.proposal_id, voter)
+                    if vote_key in seen_votes:
+                        continue
+                    seen_votes.add(vote_key)
 
-        outcomes: list[ProposalOutcome] = []
+                    self.store.save_critique(
+                        session_id=session_id,
+                        proposal_id=vote.proposal_id,
+                        reviewer_agent=voter,
+                        critique_text=vote.critique,
+                    )
+                    self.store.save_vote(
+                        session_id=session_id,
+                        proposal_id=vote.proposal_id,
+                        voter_agent=voter,
+                        verdict=vote.verdict,
+                        confidence=vote.confidence,
+                        rationale=vote.rationale,
+                    )
+                    votes_by_proposal[vote.proposal_id].append(vote)
 
-        for pid, proposal in persisted_proposals:
-            peer_votes = tuple(votes_by_proposal.get(pid, ()))
-            peer_approvals = sum(1 for v in peer_votes if v.verdict == "APPROVE")
-            # Proposer counts as 1 implicit APPROVE; >= 2/3 of council must approve.
-            consensus_approvals = 1 + peer_approvals
-            consensus_passed = consensus_approvals >= required_approvals
+            # ------------------------------------------------------------------
+            # Round 3: Consensus Tally & PolicyEngine Gate
+            # ------------------------------------------------------------------
+            working_account = account_state
+            kill_level = self.policy_engine.get_kill_switch_level(working_account.equity_usd)
+            base_size_mult = (
+                0.5
+                if kill_level == KillSwitchLevel.HALF_SIZE
+                else (0.0 if kill_level == KillSwitchLevel.STOP_NEW_TRADES else 1.0)
+            )
 
-            if consensus_passed:
-                intent = proposal_to_order_intent(proposal, trade_date=trade_date)
-                decision = self.policy_engine.evaluate(intent, working_account)
-                violations_payload = [
-                    {"rule": v.rule, "message": v.message} for v in decision.violations
-                ]
-                verdict_id = self.store.save_policy_verdict(
-                    session_id=session_id,
-                    proposal_id=pid,
-                    allowed=decision.allowed,
-                    kill_switch_level=decision.kill_switch_level.value,
-                    size_multiplier=decision.size_multiplier,
-                    violations=violations_payload,
-                    consensus_approvals=consensus_approvals,
-                    consensus_total=council_size,
-                )
-                approved_for_execution = decision.allowed
-                if approved_for_execution:
-                    working_account = _advance_account_state(working_account, intent)
-                outcomes.append(
-                    ProposalOutcome(
+            outcomes: list[ProposalOutcome] = []
+
+            for pid, proposal in persisted_proposals:
+                peer_votes = tuple(votes_by_proposal.get(pid, ()))
+                peer_approvals = sum(1 for v in peer_votes if v.verdict == "APPROVE")
+                # Proposer counts as 1 implicit APPROVE; >= 2/3 of council must approve.
+                consensus_approvals = 1 + peer_approvals
+                consensus_passed = consensus_approvals >= required_approvals
+
+                if consensus_passed:
+                    intent = proposal_to_order_intent(proposal, trade_date=trade_date)
+                    decision = self.policy_engine.evaluate(intent, working_account)
+                    violations_payload = [
+                        {"rule": v.rule, "message": v.message} for v in decision.violations
+                    ]
+                    verdict_id = self.store.save_policy_verdict(
+                        session_id=session_id,
                         proposal_id=pid,
-                        proposal=proposal,
-                        critiques=peer_votes,
+                        allowed=decision.allowed,
+                        kill_switch_level=decision.kill_switch_level.value,
+                        size_multiplier=decision.size_multiplier,
+                        violations=violations_payload,
                         consensus_approvals=consensus_approvals,
                         consensus_total=council_size,
-                        required_approvals=required_approvals,
-                        consensus_passed=True,
-                        order_intent=intent,
-                        policy_decision=decision,
-                        policy_verdict_id=verdict_id,
-                        approved_for_execution=approved_for_execution,
                     )
-                )
+                    approved_for_execution = decision.allowed
+                    if approved_for_execution:
+                        working_account = _advance_account_state(working_account, intent)
+                    outcomes.append(
+                        ProposalOutcome(
+                            proposal_id=pid,
+                            proposal=proposal,
+                            critiques=peer_votes,
+                            consensus_approvals=consensus_approvals,
+                            consensus_total=council_size,
+                            required_approvals=required_approvals,
+                            consensus_passed=True,
+                            order_intent=intent,
+                            policy_decision=decision,
+                            policy_verdict_id=verdict_id,
+                            approved_for_execution=approved_for_execution,
+                        )
+                    )
+                else:
+                    violations_payload = [
+                        {
+                            "rule": "consensus_not_reached",
+                            "message": (
+                                f"Consensus not reached ({consensus_approvals}/{council_size} "
+                                f"approvals; requires >= {required_approvals}/{council_size})."
+                            ),
+                        }
+                    ]
+                    verdict_id = self.store.save_policy_verdict(
+                        session_id=session_id,
+                        proposal_id=pid,
+                        allowed=False,
+                        kill_switch_level=kill_level.value,
+                        size_multiplier=base_size_mult,
+                        violations=violations_payload,
+                        consensus_approvals=consensus_approvals,
+                        consensus_total=council_size,
+                    )
+                    outcomes.append(
+                        ProposalOutcome(
+                            proposal_id=pid,
+                            proposal=proposal,
+                            critiques=peer_votes,
+                            consensus_approvals=consensus_approvals,
+                            consensus_total=council_size,
+                            required_approvals=required_approvals,
+                            consensus_passed=False,
+                            order_intent=None,
+                            policy_decision=None,
+                            policy_verdict_id=verdict_id,
+                            approved_for_execution=False,
+                        )
+                    )
+
+            # ------------------------------------------------------------------
+            # Finalize session status & summary
+            # ------------------------------------------------------------------
+            if healthy_pitch_agents == 0:
+                status = "failed"
+            elif provider_errors:
+                status = "partial"
             else:
-                violations_payload = [
-                    {
-                        "rule": "consensus_not_reached",
-                        "message": (
-                            f"Consensus not reached ({consensus_approvals}/{council_size} "
-                            f"approvals; requires >= {required_approvals}/{council_size})."
-                        ),
-                    }
-                ]
-                verdict_id = self.store.save_policy_verdict(
+                status = "completed"
+
+            approved_count = sum(1 for o in outcomes if o.approved_for_execution)
+            consensus_passed_count = sum(1 for o in outcomes if o.consensus_passed)
+            policy_blocked_count = consensus_passed_count - approved_count
+            consensus_rejected_count = len(outcomes) - consensus_passed_count
+
+            summary_parts = [
+                f"proposals={len(outcomes)}",
+                f"consensus_passed={consensus_passed_count}",
+                f"policy_allowed={approved_count}",
+                f"policy_blocked={policy_blocked_count}",
+                f"consensus_rejected={consensus_rejected_count}",
+            ]
+            if provider_errors:
+                failed_agents = ",".join(sorted(provider_errors.keys()))
+                summary_parts.append(f"provider_errors=[{failed_agents}]")
+            summary = "; ".join(summary_parts)
+
+            self.store.complete_session(session_id=session_id, status=status, summary=summary)
+
+            frozen_errors = {k: tuple(v) for k, v in provider_errors.items()}
+            return SessionResult(
+                session_id=session_id,
+                run_date=effective_run_date,
+                status=status,
+                trigger_source=trigger_source,
+                summary=summary,
+                outcomes=tuple(outcomes),
+                pitch_results=pitch_results,
+                critique_results=critique_results,
+                provider_errors=frozen_errors,
+            )
+        except Exception as exc:
+            try:
+                self.store.complete_session(
                     session_id=session_id,
-                    proposal_id=pid,
-                    allowed=False,
-                    kill_switch_level=kill_level.value,
-                    size_multiplier=base_size_mult,
-                    violations=violations_payload,
-                    consensus_approvals=consensus_approvals,
-                    consensus_total=council_size,
+                    status="failed",
+                    summary=f"unhandled_error: {exc}",
                 )
-                outcomes.append(
-                    ProposalOutcome(
-                        proposal_id=pid,
-                        proposal=proposal,
-                        critiques=peer_votes,
-                        consensus_approvals=consensus_approvals,
-                        consensus_total=council_size,
-                        required_approvals=required_approvals,
-                        consensus_passed=False,
-                        order_intent=None,
-                        policy_decision=None,
-                        policy_verdict_id=verdict_id,
-                        approved_for_execution=False,
-                    )
-                )
-
-        # ------------------------------------------------------------------
-        # Finalize session status & summary
-        # ------------------------------------------------------------------
-        if healthy_pitch_agents == 0:
-            status = "failed"
-        elif provider_errors:
-            status = "partial"
-        else:
-            status = "completed"
-
-        approved_count = sum(1 for o in outcomes if o.approved_for_execution)
-        consensus_passed_count = sum(1 for o in outcomes if o.consensus_passed)
-        policy_blocked_count = consensus_passed_count - approved_count
-        consensus_rejected_count = len(outcomes) - consensus_passed_count
-
-        summary_parts = [
-            f"proposals={len(outcomes)}",
-            f"consensus_passed={consensus_passed_count}",
-            f"policy_allowed={approved_count}",
-            f"policy_blocked={policy_blocked_count}",
-            f"consensus_rejected={consensus_rejected_count}",
-        ]
-        if provider_errors:
-            failed_agents = ",".join(sorted(provider_errors.keys()))
-            summary_parts.append(f"provider_errors=[{failed_agents}]")
-        summary = "; ".join(summary_parts)
-
-        self.store.complete_session(session_id=session_id, status=status, summary=summary)
-
-        frozen_errors = {k: tuple(v) for k, v in provider_errors.items()}
-        return SessionResult(
-            session_id=session_id,
-            run_date=effective_run_date,
-            status=status,
-            trigger_source=trigger_source,
-            summary=summary,
-            outcomes=tuple(outcomes),
-            pitch_results=pitch_results,
-            critique_results=critique_results,
-            provider_errors=frozen_errors,
-        )
+            except Exception:
+                pass
+            raise
 
 
 __all__ = [
