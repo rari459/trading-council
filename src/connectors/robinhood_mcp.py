@@ -160,6 +160,64 @@ def _first_str(mapping: dict[str, Any], keys: Sequence[str], default: str = "") 
     return default
 
 
+def _require_non_empty_str(value: Any, *, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string.")
+    return value.strip()
+
+
+def _optional_non_empty_str(value: Any, *, field_name: str) -> str | None:
+    if value is None:
+        return None
+    return _require_non_empty_str(value, field_name=field_name)
+
+
+def _require_symbol(symbol: Any, *, field_name: str = "symbol") -> str:
+    return _require_non_empty_str(symbol, field_name=field_name).upper()
+
+
+def _optional_symbol(symbol: Any, *, field_name: str = "symbol") -> str | None:
+    if symbol is None:
+        return None
+    return _require_symbol(symbol, field_name=field_name)
+
+
+def _require_positive_int(value: Any, *, field_name: str = "limit") -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer.")
+    return value
+
+
+def _normalize_symbols(symbols: str | Sequence[str]) -> list[str]:
+    if isinstance(symbols, str):
+        return [_require_symbol(symbols, field_name="symbols")]
+    if isinstance(symbols, Sequence) and not isinstance(symbols, (bytes, bytearray)):
+        normalized = list(
+            dict.fromkeys(_require_symbol(sym, field_name="symbols") for sym in symbols)
+        )
+        if not normalized:
+            raise ValueError("symbols must contain at least one non-empty ticker.")
+        return normalized
+    raise ValueError("symbols must be a ticker string or a sequence of ticker strings.")
+
+
+def _normalize_form_types(form_types: str | Sequence[str] | None) -> list[str] | None:
+    if form_types is None:
+        return None
+    if isinstance(form_types, str):
+        return [_require_non_empty_str(form_types, field_name="form_types").upper()]
+    if isinstance(form_types, Sequence) and not isinstance(form_types, (bytes, bytearray)):
+        normalized = list(
+            dict.fromkeys(
+                _require_non_empty_str(ft, field_name="form_types").upper() for ft in form_types
+            )
+        )
+        if not normalized:
+            raise ValueError("form_types must contain at least one non-empty form type.")
+        return normalized
+    raise ValueError("form_types must be a string or a sequence of strings.")
+
+
 def _extract_stop_price(position: dict[str, Any]) -> float | None:
     sp = _to_finite_float(position.get("stop_price"))
     if sp is not None:
@@ -424,6 +482,20 @@ class RobinhoodMCPConnector:
     TOOL_REVIEW_OPTION_ORDER = "review_option_order"
     TOOL_PLACE_OPTION_ORDER = "place_option_order"
 
+    # Strictly read-only research tools
+    TOOL_GET_FINANCIALS = "get_financials"
+    TOOL_GET_EQUITY_FUNDAMENTALS = "get_equity_fundamentals"
+    TOOL_GET_SEC_FILING_INDEX = "get_sec_filing_index"
+    TOOL_GET_SEC_FILING_FACTS = "get_sec_filing_facts"
+    TOOL_GET_EARNINGS_CALENDAR = "get_earnings_calendar"
+    TOOL_GET_EARNINGS_RESULTS = "get_earnings_results"
+    TOOL_GET_EQUITY_HISTORICALS = "get_equity_historicals"
+    TOOL_GET_INDEX_HISTORICALS = "get_index_historicals"
+    TOOL_GET_EQUITY_QUOTES = "get_equity_quotes"
+    TOOL_GET_OPTION_CHAINS = "get_option_chains"
+    TOOL_RUN_SCAN = "run_scan"
+    TOOL_GET_POLITICIAN_TRADES = "get_politician_trades"
+
     def __init__(
         self,
         transport: MCPTransport | None = None,
@@ -630,6 +702,222 @@ class RobinhoodMCPConnector:
         )
 
     # ------------------------------------------------------------------
+    # Read-only research helpers
+    # ------------------------------------------------------------------
+
+    def get_financials(
+        self,
+        symbol: str,
+        period: str = "quarterly",
+        limit: int = 4,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Fetch financial statements for a ticker (read-only)."""
+        args: dict[str, Any] = {
+            "symbol": _require_symbol(symbol),
+            "period": _require_non_empty_str(period, field_name="period").lower(),
+            "limit": _require_positive_int(limit, field_name="limit"),
+        }
+        raw = self._call_transport(self.TOOL_GET_FINANCIALS, args)
+        return self._extract_research_payload(
+            raw, ("financials", "statements", "results", "items", "data"), self.TOOL_GET_FINANCIALS
+        )
+
+    def get_equity_fundamentals(self, symbol: str) -> dict[str, Any]:
+        """Fetch fundamental valuation and profile metrics for a ticker (read-only)."""
+        args: dict[str, Any] = {"symbol": _require_symbol(symbol)}
+        raw = self._call_transport(self.TOOL_GET_EQUITY_FUNDAMENTALS, args)
+        return self._extract_dict(
+            raw, ("fundamentals", "equity_fundamentals"), self.TOOL_GET_EQUITY_FUNDAMENTALS
+        )
+
+    def get_sec_filing_index(
+        self,
+        symbol: str,
+        form_types: str | Sequence[str] | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Fetch indexed SEC filings for a ticker (read-only)."""
+        args: dict[str, Any] = {
+            "symbol": _require_symbol(symbol),
+            "limit": _require_positive_int(limit, field_name="limit"),
+        }
+        norm_forms = _normalize_form_types(form_types)
+        if norm_forms is not None:
+            args["form_types"] = norm_forms
+        raw = self._call_transport(self.TOOL_GET_SEC_FILING_INDEX, args)
+        return self._extract_dict_list(
+            raw, ("filings", "results", "items", "data"), self.TOOL_GET_SEC_FILING_INDEX
+        )
+
+    def get_sec_filing_facts(
+        self,
+        symbol: str,
+        filing_id: str | None = None,
+        concept: str | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Fetch structured XBRL / SEC filing facts for a ticker (read-only)."""
+        args: dict[str, Any] = {"symbol": _require_symbol(symbol)}
+        norm_filing_id = _optional_non_empty_str(filing_id, field_name="filing_id")
+        if norm_filing_id is not None:
+            args["filing_id"] = norm_filing_id
+        norm_concept = _optional_non_empty_str(concept, field_name="concept")
+        if norm_concept is not None:
+            args["concept"] = norm_concept
+        raw = self._call_transport(self.TOOL_GET_SEC_FILING_FACTS, args)
+        return self._extract_research_payload(
+            raw, ("facts", "results", "items", "data"), self.TOOL_GET_SEC_FILING_FACTS
+        )
+
+    def get_earnings_calendar(
+        self,
+        symbol: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch upcoming or historical earnings calendar events (read-only)."""
+        args: dict[str, Any] = {}
+        norm_symbol = _optional_symbol(symbol)
+        if norm_symbol is not None:
+            args["symbol"] = norm_symbol
+        norm_start = _optional_non_empty_str(start_date, field_name="start_date")
+        if norm_start is not None:
+            args["start_date"] = norm_start
+        norm_end = _optional_non_empty_str(end_date, field_name="end_date")
+        if norm_end is not None:
+            args["end_date"] = norm_end
+        raw = self._call_transport(self.TOOL_GET_EARNINGS_CALENDAR, args)
+        return self._extract_dict_list(
+            raw,
+            ("events", "earnings", "calendar", "results", "items", "data"),
+            self.TOOL_GET_EARNINGS_CALENDAR,
+        )
+
+    def get_earnings_results(
+        self,
+        symbol: str,
+        limit: int = 4,
+    ) -> list[dict[str, Any]]:
+        """Fetch historical quarterly earnings results for a ticker (read-only)."""
+        args: dict[str, Any] = {
+            "symbol": _require_symbol(symbol),
+            "limit": _require_positive_int(limit, field_name="limit"),
+        }
+        raw = self._call_transport(self.TOOL_GET_EARNINGS_RESULTS, args)
+        return self._extract_dict_list(
+            raw, ("earnings", "results", "items", "data"), self.TOOL_GET_EARNINGS_RESULTS
+        )
+
+    def get_equity_historicals(
+        self,
+        symbol: str,
+        interval: str = "day",
+        span: str = "3month",
+    ) -> list[dict[str, Any]]:
+        """Fetch OHLCV historical bars for an equity ticker (read-only)."""
+        args: dict[str, Any] = {
+            "symbol": _require_symbol(symbol),
+            "interval": _require_non_empty_str(interval, field_name="interval").lower(),
+            "span": _require_non_empty_str(span, field_name="span").lower(),
+        }
+        raw = self._call_transport(self.TOOL_GET_EQUITY_HISTORICALS, args)
+        return self._extract_dict_list(
+            raw,
+            ("historicals", "bars", "candles", "data_points", "results", "items", "data"),
+            self.TOOL_GET_EQUITY_HISTORICALS,
+        )
+
+    def get_index_historicals(
+        self,
+        symbol: str,
+        interval: str = "day",
+        span: str = "3month",
+    ) -> list[dict[str, Any]]:
+        """Fetch OHLCV historical bars for a market index symbol (read-only)."""
+        args: dict[str, Any] = {
+            "symbol": _require_symbol(symbol),
+            "interval": _require_non_empty_str(interval, field_name="interval").lower(),
+            "span": _require_non_empty_str(span, field_name="span").lower(),
+        }
+        raw = self._call_transport(self.TOOL_GET_INDEX_HISTORICALS, args)
+        return self._extract_dict_list(
+            raw,
+            ("historicals", "bars", "candles", "data_points", "results", "items", "data"),
+            self.TOOL_GET_INDEX_HISTORICALS,
+        )
+
+    def get_equity_quotes(self, symbols: str | Sequence[str]) -> list[dict[str, Any]]:
+        """Fetch real-time or delayed quotes for one or more equity tickers (read-only)."""
+        args: dict[str, Any] = {"symbols": _normalize_symbols(symbols)}
+        raw = self._call_transport(self.TOOL_GET_EQUITY_QUOTES, args)
+        if isinstance(raw, dict) and any(k in raw for k in ("symbol", "ticker")):
+            if not any(
+                isinstance(raw.get(k), list) for k in ("quotes", "results", "items", "data")
+            ):
+                return [dict(raw)]
+        return self._extract_dict_list(
+            raw, ("quotes", "results", "items", "data"), self.TOOL_GET_EQUITY_QUOTES
+        )
+
+    def get_option_chains(
+        self,
+        symbol: str,
+        expiration_date: str | None = None,
+        option_type: str | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Fetch option chain metadata and contracts for a ticker (read-only)."""
+        args: dict[str, Any] = {"symbol": _require_symbol(symbol)}
+        norm_exp = _optional_non_empty_str(expiration_date, field_name="expiration_date")
+        if norm_exp is not None:
+            args["expiration_date"] = norm_exp
+        norm_type = _optional_non_empty_str(option_type, field_name="option_type")
+        if norm_type is not None:
+            norm_type_lower = norm_type.lower()
+            if norm_type_lower not in ("call", "put"):
+                raise ValueError("option_type must be 'call' or 'put'.")
+            args["option_type"] = norm_type_lower
+        raw = self._call_transport(self.TOOL_GET_OPTION_CHAINS, args)
+        return self._extract_research_payload(
+            raw,
+            ("options", "contracts", "chains", "results", "items", "data"),
+            self.TOOL_GET_OPTION_CHAINS,
+        )
+
+    def run_scan(
+        self,
+        criteria: dict[str, Any] | None = None,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        """Run a read-only market screener scan (read-only)."""
+        args: dict[str, Any] = {"limit": _require_positive_int(limit, field_name="limit")}
+        if criteria is not None:
+            if not isinstance(criteria, dict):
+                raise ValueError("criteria must be a dict when provided.")
+            args["criteria"] = dict(criteria)
+        raw = self._call_transport(self.TOOL_RUN_SCAN, args)
+        return self._extract_dict_list(
+            raw,
+            ("matches", "candidates", "symbols", "results", "items", "data"),
+            self.TOOL_RUN_SCAN,
+        )
+
+    def get_politician_trades(
+        self,
+        symbol: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Fetch disclosed congressional / politician trades (read-only)."""
+        args: dict[str, Any] = {"limit": _require_positive_int(limit, field_name="limit")}
+        norm_symbol = _optional_symbol(symbol)
+        if norm_symbol is not None:
+            args["symbol"] = norm_symbol
+        raw = self._call_transport(self.TOOL_GET_POLITICIAN_TRADES, args)
+        return self._extract_dict_list(
+            raw,
+            ("trades", "transactions", "disclosures", "results", "items", "data"),
+            self.TOOL_GET_POLITICIAN_TRADES,
+        )
+
+    # ------------------------------------------------------------------
     # Fail-closed write path
     # ------------------------------------------------------------------
 
@@ -790,12 +1078,75 @@ class RobinhoodMCPConnector:
     def _call_transport(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         try:
             return self.transport.call_tool(tool_name, arguments)
-        except MCPTransportError:
+        except MCPConnectorError:
             raise
         except Exception as exc:
             raise MCPTransportError(
                 f"Transport error calling {tool_name!r}: {exc}"
             ) from exc
+
+    @staticmethod
+    def _extract_dict(
+        raw: Any, unwrap_keys: Sequence[str], tool_name: str
+    ) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise MCPTransportError(
+                f"Expected dict from {tool_name}, got {type(raw).__name__}"
+            )
+        target = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+        for key in unwrap_keys:
+            if isinstance(target.get(key), dict):
+                return dict(target[key])
+        return dict(target)
+
+    @classmethod
+    def _extract_dict_list(
+        cls, raw: Any, keys: Sequence[str], tool_name: str
+    ) -> list[dict[str, Any]]:
+        items = cls._extract_list(raw, keys, tool_name)
+        normalized: list[dict[str, Any]] = []
+        for entry in items:
+            if not isinstance(entry, dict):
+                raise MCPTransportError(
+                    f"Malformed entry in {tool_name}: expected dict, got {type(entry).__name__}."
+                )
+            normalized.append(dict(entry))
+        return normalized
+
+    @staticmethod
+    def _extract_research_payload(
+        raw: Any, list_keys: Sequence[str], tool_name: str
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        if isinstance(raw, list):
+            normalized: list[dict[str, Any]] = []
+            for entry in raw:
+                if not isinstance(entry, dict):
+                    raise MCPTransportError(
+                        f"Malformed entry in {tool_name}: expected dict, got {type(entry).__name__}."
+                    )
+                normalized.append(dict(entry))
+            return normalized
+        if isinstance(raw, dict):
+            if isinstance(raw.get("data"), list):
+                items = raw["data"]
+                if not all(isinstance(entry, dict) for entry in items):
+                    raise MCPTransportError(
+                        f"Malformed entry in {tool_name}: expected dict items."
+                    )
+                return [dict(entry) for entry in items]
+            target = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+            if len(target) == 1:
+                only_key, only_val = next(iter(target.items()))
+                if only_key in list_keys and isinstance(only_val, list):
+                    if not all(isinstance(entry, dict) for entry in only_val):
+                        raise MCPTransportError(
+                            f"Malformed entry in {tool_name}: expected dict items."
+                        )
+                    return [dict(entry) for entry in only_val]
+            return dict(target)
+        raise MCPTransportError(
+            f"Expected dict or list from {tool_name}, got {type(raw).__name__}"
+        )
 
     @staticmethod
     def _extract_list(raw: Any, keys: Sequence[str], tool_name: str) -> list[Any]:
