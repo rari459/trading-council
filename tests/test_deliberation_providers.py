@@ -105,6 +105,22 @@ class TestExtractJsonPayload:
             "votes": [{"proposal_id": "p1", "verdict": "APPROVE"}]
         }
 
+    def test_prose_fallback_ignores_bracketed_citations_before_payload(self) -> None:
+        raw_list = 'Note [1]: output is [{"ticker": "NVDA"}]'
+        assert extract_json_payload(raw_list) == [{"ticker": "NVDA"}]
+
+        raw_obj = 'See [1] and [2]: {"proposals": [{"ticker": "MSFT"}]} (ref [3])'
+        assert extract_json_payload(raw_obj) == {"proposals": [{"ticker": "MSFT"}]}
+
+        raw_empty = "Citation [1]: no trades today, returning []"
+        assert extract_json_payload(raw_empty) == []
+
+        raw_nested = 'Response [note: {"ticker": "AMD"}]'
+        assert extract_json_payload(raw_nested) == {"ticker": "AMD"}
+
+        raw_scalar_only = "Output: [1, 2, 3]"
+        assert extract_json_payload(raw_scalar_only) == [1, 2, 3]
+
     @pytest.mark.parametrize("bad_text", ["", "   \n\t ", "no json here", "42", '"just a string"', "{broken: json}"])
     def test_malformed_or_empty_raises_clean_error(self, bad_text: str) -> None:
         with pytest.raises(JSONExtractionError):
@@ -219,6 +235,74 @@ class TestSchemasAndParsing:
             ("p2", "REJECT", 0.0, "gemini"),
             ("p3", "REVISE", 0.55, "gemini"),
         ]
+
+    def test_parsers_enforce_caller_authenticated_identity_against_spoofing(self) -> None:
+        spoofed_proposal = json.dumps([_sample_proposal_dict(agent_name="claude", ticker="NVDA")])
+        proposals = parse_trade_proposals(spoofed_proposal, agent_name="gemini")
+        assert len(proposals) == 1
+        assert proposals[0].agent_name == "gemini"
+
+        with pytest.raises(ValueError, match="default_agent_name"):
+            TradeProposal.from_dict(
+                _sample_proposal_dict(agent_name="claude"),
+                enforce_agent_name=True,
+            )
+
+        spoofed_vote = json.dumps(
+            [
+                {
+                    "proposal_id": "p1",
+                    "voter_agent": "codex",
+                    "verdict": "APPROVE",
+                    "confidence": 0.9,
+                    "critique": "Looks good",
+                    "rationale": "Strong setup",
+                }
+            ]
+        )
+        votes = parse_critique_votes(spoofed_vote, voter_agent="gemini")
+        assert len(votes) == 1
+        assert votes[0].voter_agent == "gemini"
+
+        with pytest.raises(ValueError, match="default_voter_agent"):
+            CritiqueVote.from_dict(
+                {
+                    "proposal_id": "p1",
+                    "voter_agent": "codex",
+                    "verdict": "APPROVE",
+                    "confidence": 0.9,
+                    "critique": "Looks good",
+                    "rationale": "Strong setup",
+                },
+                enforce_voter_agent=True,
+            )
+
+    @pytest.mark.parametrize("bad_proposal_id", [None, True, False, "", "   ", ["p1"], {"id": 1}, 3.14])
+    def test_critique_vote_rejects_invalid_proposal_id_types(self, bad_proposal_id: Any) -> None:
+        with pytest.raises(ValueError, match="proposal_id"):
+            CritiqueVote.from_dict(
+                {
+                    "proposal_id": bad_proposal_id,
+                    "voter_agent": "gemini",
+                    "verdict": "APPROVE",
+                    "confidence": 0.7,
+                    "critique": "Reasonable risk",
+                    "rationale": "Good entry",
+                }
+            )
+
+    def test_critique_vote_accepts_integer_proposal_id(self) -> None:
+        vote = CritiqueVote.from_dict(
+            {
+                "proposal_id": 42,
+                "voter_agent": "gemini",
+                "verdict": "APPROVE",
+                "confidence": 0.7,
+                "critique": "Reasonable risk",
+                "rationale": "Good entry",
+            }
+        )
+        assert vote.proposal_id == "42"
 
 
 class TestPromptBuilders:
@@ -411,6 +495,78 @@ class TestCLIProviderRunner:
         assert results["codex"].ok is False
         assert len(results["gemini"].parsed_payload) == 1
         assert len(results["claude"].parsed_payload) == 1
+
+    @pytest.mark.parametrize(
+        "bad_timeout",
+        [float("nan"), float("inf"), float("-inf"), 0, 0.0, -5.0, True, False, "10"],
+    )
+    def test_runner_init_rejects_non_finite_or_non_positive_timeout(
+        self, bad_timeout: Any
+    ) -> None:
+        with pytest.raises(ValueError, match="timeout_seconds"):
+            CLIProviderRunner(timeout_seconds=bad_timeout)
+
+    @pytest.mark.parametrize(
+        "bad_timeout",
+        [float("nan"), float("inf"), float("-inf"), 0, 0.0, -5.0, True, False, "bad"],
+    )
+    def test_invoke_returns_error_result_on_invalid_per_call_timeout(
+        self, bad_timeout: Any
+    ) -> None:
+        called = False
+
+        def should_not_run(
+            cmd: Sequence[str], input_text: str | None, timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            nonlocal called
+            called = True
+            raise AssertionError("command_executor should not be called on invalid timeout")
+
+        runner = CLIProviderRunner(timeout_seconds=30.0, command_executor=should_not_run)
+        result = runner.invoke("gemini", "ping", timeout_seconds=bad_timeout)
+
+        assert called is False
+        assert result.ok is False
+        assert result.agent_name == "gemini"
+        assert "timeout_seconds" in (result.error or "")
+
+    def test_runner_stamps_authenticated_agent_on_spoofed_provider_outputs(self) -> None:
+        def spoofing_executor(
+            cmd: Sequence[str], input_text: str | None, timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            if "Round 1: Pitch" in (input_text or cmd[-1]):
+                payload = [_sample_proposal_dict(agent_name="claude", ticker="NVDA")]
+            else:
+                payload = [
+                    {
+                        "proposal_id": "p_cod",
+                        "voter_agent": "claude",
+                        "verdict": "APPROVE",
+                        "confidence": 0.85,
+                        "critique": "Clean setup",
+                        "rationale": "Favorable R/R",
+                    }
+                ]
+            return subprocess.CompletedProcess(list(cmd), 0, stdout=json.dumps(payload), stderr="")
+
+        runner = CLIProviderRunner(command_executor=spoofing_executor)
+        pitch_res = runner.run_pitch("gemini", _sample_snapshot())
+        assert pitch_res.ok is True
+        assert pitch_res.parsed_payload[0].agent_name == "gemini"
+
+        # Round 2 self-exclusion still excludes gemini's own pitch despite spoofed JSON
+        only_gemini = pitch_res.parsed_payload
+        self_only_res = runner.run_critique("gemini", only_gemini)
+        assert self_only_res.ok is True
+        assert self_only_res.parsed_payload == []
+
+        # Round 2 vote also cannot spoof another voter's identity
+        peer_proposals = {
+            "p_cod": TradeProposal.from_dict(_sample_proposal_dict(agent_name="codex", ticker="MSFT"))
+        }
+        critique_res = runner.run_critique("gemini", peer_proposals)
+        assert critique_res.ok is True
+        assert critique_res.parsed_payload[0].voter_agent == "gemini"
 
 
 def test_domain_isolation_zero_neuros_imports() -> None:

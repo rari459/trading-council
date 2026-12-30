@@ -217,10 +217,18 @@ class TradeProposal:
         data: Mapping[str, Any],
         *,
         default_agent_name: str | None = None,
+        enforce_agent_name: bool = False,
     ) -> TradeProposal:
         if not isinstance(data, Mapping):
             raise ValueError(f"proposal item must be a mapping, got {type(data).__name__}")
-        agent_name = data.get("agent_name") or default_agent_name
+        if enforce_agent_name:
+            if default_agent_name is None:
+                raise ValueError(
+                    "default_agent_name is required when enforce_agent_name=True"
+                )
+            agent_name: Any = default_agent_name
+        else:
+            agent_name = data.get("agent_name") or default_agent_name
         required_keys = (
             "ticker",
             "side",
@@ -304,6 +312,7 @@ class CritiqueVote:
         data: Mapping[str, Any],
         *,
         default_voter_agent: str | None = None,
+        enforce_voter_agent: bool = False,
         clamp_out_of_range_confidence: bool = True,
     ) -> CritiqueVote:
         if not isinstance(data, Mapping):
@@ -312,13 +321,30 @@ class CritiqueVote:
         missing = [k for k in required_keys if k not in data]
         if missing:
             raise ValueError(f"CritiqueVote missing required fields: {', '.join(missing)}")
-        voter = data.get("voter_agent") or default_voter_agent
+        if enforce_voter_agent:
+            if default_voter_agent is None:
+                raise ValueError(
+                    "default_voter_agent is required when enforce_voter_agent=True"
+                )
+            voter: Any = default_voter_agent
+        else:
+            voter = data.get("voter_agent") or default_voter_agent
+        raw_proposal_id = data["proposal_id"]
+        if (
+            raw_proposal_id is None
+            or isinstance(raw_proposal_id, bool)
+            or not isinstance(raw_proposal_id, (str, int))
+        ):
+            raise ValueError(
+                f"proposal_id must be a non-empty string or integer, got {raw_proposal_id!r}"
+            )
+        proposal_id = _require_non_empty_str(str(raw_proposal_id), "proposal_id")
         raw_conf = data["confidence"]
         confidence = (
             clamp_confidence(raw_conf) if clamp_out_of_range_confidence else raw_conf
         )
         return cls(
-            proposal_id=str(data["proposal_id"]),
+            proposal_id=proposal_id,
             voter_agent=voter,  # type: ignore[arg-type]
             verdict=normalize_verdict(data["verdict"]),
             confidence=confidence,
@@ -379,17 +405,42 @@ def extract_json_payload(text: str) -> Any:
         except json.JSONDecodeError:
             continue
 
-    # 3. Scan for an embedded JSON object or array inside surrounding prose.
+    # 3. Scan for top-level embedded JSON objects or arrays inside surrounding prose.
+    #    Prefer dicts / non-empty lists of dicts over scalar lists (e.g. citations like [1]),
+    #    then empty arrays (e.g. "no trades: []"), breaking ties by span length and position.
     decoder = json.JSONDecoder()
-    for idx, ch in enumerate(text):
+    candidates: list[tuple[int, int, int, Any]] = []
+    idx = 0
+    text_len = len(text)
+    while idx < text_len:
+        ch = text[idx]
         if ch not in "{[":
+            idx += 1
             continue
         try:
-            parsed, _end = decoder.raw_decode(text, idx)
-            if isinstance(parsed, (dict, list)):
-                return parsed
+            parsed, end = decoder.raw_decode(text, idx)
         except json.JSONDecodeError:
+            idx += 1
             continue
+        if isinstance(parsed, (dict, list)):
+            if isinstance(parsed, dict) or (
+                isinstance(parsed, list)
+                and len(parsed) > 0
+                and all(isinstance(el, dict) for el in parsed)
+            ):
+                tier = 2
+            elif isinstance(parsed, list) and len(parsed) == 0:
+                tier = 1
+            else:
+                tier = 0
+            candidates.append((tier, end - idx, idx, parsed))
+            idx = end if end > idx else idx + 1
+        else:
+            idx += 1
+
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        return candidates[-1][3]
 
     preview = stripped[:160].replace("\n", " ")
     raise JSONExtractionError(
@@ -397,7 +448,12 @@ def extract_json_payload(text: str) -> Any:
     )
 
 
-def parse_trade_proposals(raw_text: str, *, agent_name: str) -> list[TradeProposal]:
+def parse_trade_proposals(
+    raw_text: str,
+    *,
+    agent_name: str,
+    enforce_agent_name: bool = True,
+) -> list[TradeProposal]:
     """Extract and validate Round 1 TradeProposals from provider output."""
     normalized_agent = _normalize_agent_name(agent_name)
     payload = extract_json_payload(raw_text)
@@ -414,12 +470,21 @@ def parse_trade_proposals(raw_text: str, *, agent_name: str) -> list[TradePropos
         raise ValueError(f"Unexpected payload type for trade proposals: {type(payload).__name__}")
 
     return [
-        TradeProposal.from_dict(item, default_agent_name=normalized_agent)
+        TradeProposal.from_dict(
+            item,
+            default_agent_name=normalized_agent,
+            enforce_agent_name=enforce_agent_name,
+        )
         for item in items
     ]
 
 
-def parse_critique_votes(raw_text: str, *, voter_agent: str) -> list[CritiqueVote]:
+def parse_critique_votes(
+    raw_text: str,
+    *,
+    voter_agent: str,
+    enforce_voter_agent: bool = True,
+) -> list[CritiqueVote]:
     """Extract and validate Round 2 CritiqueVotes from provider output."""
     normalized_voter = _normalize_agent_name(voter_agent)
     payload = extract_json_payload(raw_text)
@@ -444,6 +509,7 @@ def parse_critique_votes(raw_text: str, *, voter_agent: str) -> list[CritiqueVot
         CritiqueVote.from_dict(
             item,
             default_voter_agent=normalized_voter,
+            enforce_voter_agent=enforce_voter_agent,
             clamp_out_of_range_confidence=True,
         )
         for item in items
@@ -620,9 +686,9 @@ class CLIProviderRunner:
         providers: Sequence[str] = SUPPORTED_PROVIDERS,
         extra_args: Mapping[str, Sequence[str]] | None = None,
     ) -> None:
-        if isinstance(timeout_seconds, bool) or timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be > 0")
-        self.timeout_seconds = float(timeout_seconds)
+        self.timeout_seconds = _require_finite_float(
+            timeout_seconds, "timeout_seconds", allow_zero=False
+        )
         self.command_executor: CommandExecutor = (
             command_executor or default_command_executor
         )
@@ -662,10 +728,14 @@ class CLIProviderRunner:
     ) -> ProviderCallResult:
         """Invoke a single CLI provider and parse its output with graceful error capture."""
         start = time.monotonic()
-        effective_timeout = (
-            self.timeout_seconds if timeout_seconds is None else float(timeout_seconds)
-        )
         try:
+            effective_timeout = (
+                self.timeout_seconds
+                if timeout_seconds is None
+                else _require_finite_float(
+                    timeout_seconds, "timeout_seconds", allow_zero=False
+                )
+            )
             provider = _normalize_agent_name(agent_name)
             cmd, stdin_text = self.build_command(provider, prompt)
         except Exception as exc:
