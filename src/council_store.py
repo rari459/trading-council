@@ -164,7 +164,9 @@ class CouncilStore:
 
     def _get_connection(self) -> Any:
         if self._conn is not None:
-            return self._conn
+            if not getattr(self._conn, "closed", False):
+                return self._conn
+            self._conn = None
 
         if self._connection_factory is not None:
             self._conn = self._connection_factory()
@@ -194,10 +196,20 @@ class CouncilStore:
                 yield cursor
                 conn.commit()
             except Exception:
-                conn.rollback()
+                rollback_failed = False
+                try:
+                    conn.rollback()
+                except Exception:
+                    rollback_failed = True
+                if rollback_failed or getattr(conn, "closed", False):
+                    if self._conn is conn:
+                        self._conn = None
                 raise
             finally:
-                cursor.close()
+                try:
+                    cursor.close()
+                except Exception:
+                    pass
 
     def close(self) -> None:
         """Close the underlying database connection if open."""
@@ -328,9 +340,13 @@ class CouncilStore:
                 f"CREATE INDEX IF NOT EXISTS idx_council_sessions_started_at ON {t_sessions} (started_at DESC)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_proposals_session ON {t_proposals} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_critiques_proposal ON {t_critiques} (proposal_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_council_critiques_session ON {t_critiques} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_votes_proposal ON {t_votes} (proposal_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_council_votes_session ON {t_votes} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_policy_verdicts_proposal ON {t_verdicts} (proposal_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_policy_verdicts_session ON {t_verdicts} (session_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_execution_records_proposal ON {t_executions} (proposal_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_execution_records_session ON {t_executions} (session_id)",
             ]
         )
         return stmts
