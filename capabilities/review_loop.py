@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-import neuros
+from workflows._neuros_compat import neuros
 
 
 def bounded_review_loop(
