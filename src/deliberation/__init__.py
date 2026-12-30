@@ -1,0 +1,41 @@
+"""3-agent deliberation package for the Trading Council."""
+
+from src.deliberation.providers import (
+    CLIProviderRunner,
+    CommandExecutor,
+    CritiqueVote,
+    JSONExtractionError,
+    ProviderCallResult,
+    SUPPORTED_PROVIDERS,
+    TradeProposal,
+    VALID_VERDICTS,
+    Verdict,
+    build_critique_prompt,
+    build_pitch_prompt,
+    clamp_confidence,
+    default_command_executor,
+    extract_json_payload,
+    normalize_verdict,
+    parse_critique_votes,
+    parse_trade_proposals,
+)
+
+__all__ = [
+    "CLIProviderRunner",
+    "CommandExecutor",
+    "CritiqueVote",
+    "JSONExtractionError",
+    "ProviderCallResult",
+    "SUPPORTED_PROVIDERS",
+    "TradeProposal",
+    "VALID_VERDICTS",
+    "Verdict",
+    "build_critique_prompt",
+    "build_pitch_prompt",
+    "clamp_confidence",
+    "default_command_executor",
+    "extract_json_payload",
+    "normalize_verdict",
+    "parse_critique_votes",
+    "parse_trade_proposals",
+]
