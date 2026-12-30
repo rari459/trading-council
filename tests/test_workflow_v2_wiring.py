@@ -46,7 +46,11 @@ from src.deliberation.providers import (
     ProviderCallResult,
     TradeProposal,
 )
-from workflows.daily_council_pass import run_daily_council_pass
+from workflows.daily_council_pass import (
+    DEFAULT_SQLITE_DB_URL as WORKFLOW_DEFAULT_SQLITE_DB_URL,
+    resolve_db_url as workflow_resolve_db_url,
+    run_daily_council_pass,
+)
 from workflows.exit_coverage_check import run_exit_coverage_check
 from workflows.reconciliation_audit import run_reconciliation_audit
 from workflows.twice_weekly_report import run_twice_weekly_report
@@ -327,6 +331,37 @@ class TestPortfolioSyncHelper(unittest.TestCase):
         self.assertIn("Simulated transport failure", snap["sync_meta"]["error"])
         self.assertEqual(snap["account"]["equity"], 950.0)
 
+    def test_live_sync_fails_closed_when_data_json_missing_and_mcp_fails(self) -> None:
+        missing_path = self.tmp / "nonexistent-data.json"
+        transport = FakeMCPTransport(fail_on={RobinhoodMCPConnector.TOOL_GET_ACCOUNT})
+        connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=False)
+
+        with self.assertRaises(MCPTransportError):
+            load_portfolio_snapshot(
+                missing_path,
+                live_sync=True,
+                connector=connector,
+                fallback_on_error=True,
+            )
+
+    def test_load_portfolio_snapshot_handles_explicit_null_lists(self) -> None:
+        null_path = _write_data_json(
+            self.tmp,
+            {
+                "account": None,
+                "positions": None,
+                "closed": None,
+                "trades": None,
+                "strategies": None,
+            },
+        )
+        snap = load_portfolio_snapshot(null_path, live_sync=False)
+        self.assertEqual(snap["account"], {})
+        self.assertEqual(snap["positions"], [])
+        self.assertEqual(snap["closed"], [])
+        self.assertEqual(snap["trades"], [])
+        self.assertEqual(snap["strategies"], [])
+
 
 # ---------------------------------------------------------------------------
 # 3. Daily Council Pass — 3-Round Deliberation, Persistence & Dry-Run Execution
@@ -467,6 +502,64 @@ class TestDailyCouncilPassV2Wiring(unittest.TestCase):
         self.assertEqual(nvda["execution_records"][0]["status"], "dry_run_reviewed")
         self.assertTrue(nvda["execution_records"][0]["dry_run"])
         self.assertEqual(googl["execution_records"], [])
+
+    def test_daily_council_pass_deliberates_without_connector_records_dry_run_no_connector(
+        self,
+    ) -> None:
+        approved_prop = TradeProposal(
+            agent_name="gemini",
+            ticker="NVDA",
+            side="buy",
+            sleeve="active",
+            instrument="stock",
+            notional_usd=150.0,
+            risk_usd=30.0,
+            entry_price=125.0,
+            stop_price=100.0,
+            target_price=160.0,
+            thesis="Strong AI infrastructure momentum with tight risk.",
+            horizon="2-4 weeks",
+        )
+        providers = FakeDeliberationProviders(
+            pitches_by_agent={"gemini": [approved_prop], "codex": [], "claude": []},
+            votes_by_agent={
+                "gemini": [],
+                "codex": [("NVDA", "APPROVE", 0.85, "Clean R:R setup")],
+                "claude": [("NVDA", "APPROVE", 0.8, "Solid risk/reward")],
+            },
+        )
+        engine = DeliberationEngine(providers=providers, store=self.store)
+
+        rec = run_daily_council_pass(
+            run_date="2026-12-30",
+            data_json_path=str(self.data_path),
+            deliberate=True,
+            live_sync=False,
+            execute_live=False,
+            connector=None,
+            store=self.store,
+            engine=engine,
+        )
+
+        content = rec["content"]
+        self.assertTrue(content["dry_run"])
+        self.assertFalse(content["live_synced"])
+        self.assertEqual(len(content["executions"]), 1)
+        exec_item = content["executions"][0]
+        self.assertEqual(exec_item["ticker"], "NVDA")
+        self.assertEqual(exec_item["status"], "dry_run_no_connector")
+        self.assertTrue(exec_item["dry_run"])
+        self.assertTrue(exec_item["allowed"])
+        self.assertIsNone(exec_item["error"])
+
+        detail = self.store.get_session_detail(content["session_id"])
+        self.assertIsNotNone(detail)
+        assert detail is not None
+        self.assertEqual(len(detail["proposals"]), 1)
+        exec_records = detail["proposals"][0]["execution_records"]
+        self.assertEqual(len(exec_records), 1)
+        self.assertEqual(exec_records[0]["status"], "dry_run_no_connector")
+        self.assertTrue(exec_records[0]["dry_run"])
 
     def test_daily_council_pass_offline_default_is_backward_compatible(self) -> None:
         rec = run_daily_council_pass(
@@ -640,6 +733,9 @@ class TestWorkflowsLivePortfolioSync(unittest.TestCase):
 
 class TestRunPyCLI(unittest.TestCase):
     def test_resolve_db_url_precedence(self) -> None:
+        self.assertIs(run_cli.resolve_db_url, workflow_resolve_db_url)
+        self.assertEqual(run_cli.DEFAULT_SQLITE_DB_URL, WORKFLOW_DEFAULT_SQLITE_DB_URL)
+
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(run_cli.resolve_db_url(), run_cli.DEFAULT_SQLITE_DB_URL)
             self.assertEqual(
@@ -663,6 +759,29 @@ class TestRunPyCLI(unittest.TestCase):
             clear=True,
         ):
             self.assertEqual(run_cli.resolve_db_url(), "postgresql://neuros/council")
+
+    def test_resolve_db_url_ignores_whitespace_only_values(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "NEUROS_DBOS_URL": "   ",
+                "DATABASE_URL": "\t\n ",
+                "COUNCIL_DATABASE_URL": "  postgresql://council/db  ",
+            },
+            clear=True,
+        ):
+            self.assertEqual(run_cli.resolve_db_url("   "), "postgresql://council/db")
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "NEUROS_DBOS_URL": "   ",
+                "DATABASE_URL": "",
+                "COUNCIL_DATABASE_URL": "\n",
+            },
+            clear=True,
+        ):
+            self.assertEqual(run_cli.resolve_db_url("  "), run_cli.DEFAULT_SQLITE_DB_URL)
 
     def test_cli_parses_v2_flags_and_subcommands(self) -> None:
         parser = run_cli.build_parser()
@@ -703,10 +822,18 @@ class TestRunPyCLI(unittest.TestCase):
         self.assertTrue(args_report.live_sync)
 
     def test_cmd_serve_ui_wires_create_server_and_cleans_up(self) -> None:
+        call_order: list[str] = []
         fake_store = mock.MagicMock()
+        fake_store.close.side_effect = lambda: call_order.append("store.close")
+        fake_coordinator = mock.MagicMock()
+        fake_coordinator.wait_for_idle.side_effect = lambda timeout=5.0: call_order.append(
+            f"coordinator.wait_for_idle:{timeout}"
+        )
         fake_server = mock.MagicMock()
         fake_server.server_address = ("127.0.0.1", 33107)
         fake_server.store = fake_store
+        fake_server.trigger_coordinator = fake_coordinator
+        fake_server.server_close.side_effect = lambda: call_order.append("server.server_close")
         fake_server.serve_forever.side_effect = KeyboardInterrupt
 
         with mock.patch("src.web.server.create_server", return_value=fake_server) as create_mock:
@@ -726,7 +853,12 @@ class TestRunPyCLI(unittest.TestCase):
         self.assertEqual(kwargs["db_url"], "sqlite:///:memory:")
         self.assertTrue(callable(kwargs["trigger_fn"]))
         fake_server.server_close.assert_called_once()
+        fake_coordinator.wait_for_idle.assert_called_once_with(timeout=5.0)
         fake_store.close.assert_called_once()
+        self.assertEqual(
+            call_order,
+            ["server.server_close", "coordinator.wait_for_idle:5.0", "store.close"],
+        )
 
 
 if __name__ == "__main__":

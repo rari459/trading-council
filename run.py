@@ -13,23 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import date
 
-DEFAULT_SQLITE_DB_URL = "sqlite:///journal/council.db"
-
-
-def resolve_db_url(db_url: str | None = None) -> str:
-    """Resolve database DSN from CLI flag, environment variables, or SQLite fallback."""
-    if db_url:
-        return db_url
-    return (
-        os.environ.get("NEUROS_DBOS_URL")
-        or os.environ.get("DATABASE_URL")
-        or os.environ.get("COUNCIL_DATABASE_URL")
-        or DEFAULT_SQLITE_DB_URL
-    )
+from workflows.daily_council_pass import DEFAULT_SQLITE_DB_URL, resolve_db_url
 
 
 def cmd_reconciliation_audit(
@@ -160,6 +147,9 @@ def cmd_serve_ui(
         pass
     finally:
         server.server_close()
+        coordinator = getattr(server, "trigger_coordinator", None)
+        if coordinator is not None and hasattr(coordinator, "wait_for_idle"):
+            coordinator.wait_for_idle(timeout=5.0)
         server.store.close()
     return 0
 

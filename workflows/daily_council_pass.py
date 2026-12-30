@@ -38,14 +38,18 @@ DEFAULT_SQLITE_DB_URL = "sqlite:///journal/council.db"
 
 def resolve_db_url(db_url: str | None = None) -> str:
     """Resolve CouncilStore DSN from explicit arg, env vars, or SQLite fallback."""
-    if db_url:
-        return db_url
-    return (
-        os.environ.get("NEUROS_DBOS_URL")
-        or os.environ.get("DATABASE_URL")
-        or os.environ.get("COUNCIL_DATABASE_URL")
-        or DEFAULT_SQLITE_DB_URL
+    candidates = (
+        db_url,
+        os.environ.get("NEUROS_DBOS_URL"),
+        os.environ.get("DATABASE_URL"),
+        os.environ.get("COUNCIL_DATABASE_URL"),
     )
+    for candidate in candidates:
+        if isinstance(candidate, str):
+            cleaned = candidate.strip()
+            if cleaned:
+                return cleaned
+    return DEFAULT_SQLITE_DB_URL
 
 
 def _load_positions(
