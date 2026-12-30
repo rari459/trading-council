@@ -7,9 +7,9 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v1 Core Engine & Workflows** (`df78c1c`): Deterministic `src/policy.py`, `src/reconciler.py`, `src/scorer.py` (27 tests), 4 Level-2 workflows, `neuros.yaml`, `run.py`.
 - **v1 Live DBOS Scheduler** (`9f5d4ce`, NEU-51 + NEU-55): `scheduler.py` + `deploy/docker-compose.trading-council.yaml`.
 - **v2 Slice 1 — CouncilStore + Hardening** (`d813f37` NEU-150 / `8a223c9` NEU-158, approved NEU-157 + NEU-164): `src/council_store.py` + `tests/test_council_store.py` (17 tests; Postgres reconnect/rollback guard, 5 `session_id` indexes, `from_env()` tests).
-- **v2 Slice 2 — Robinhood MCP Connector** (`c8f1ad9` / `517a875`, NEU-151, approved NEU-159): `src/connectors/robinhood_mcp.py` + `tests/test_robinhood_mcp.py` (21 tests).
-- **v2 Slice 3 — 3-Agent CLI Providers** (`c272e2d` / `c1c515e`, NEU-152, approved NEU-162): `src/deliberation/providers.py` + `tests/test_deliberation_providers.py` (26 tests).
-- **Current `main` standalone test suite:** `91 passed` (`test_core_engine.py`, `test_council_store.py`, `test_robinhood_mcp.py`, `test_deliberation_providers.py`).
+- **v2 Slice 2 — Robinhood MCP Connector + Hardening** (`c8f1ad9` NEU-151 / `b0279c1` NEU-160, approved NEU-159 + NEU-168): `src/connectors/robinhood_mcp.py` + `tests/test_robinhood_mcp.py` (55 tests; intent/`order_params` consistency, fail-closed duplicate & sleeve guards, one-account `"MCP"` guard, finite timeout).
+- **v2 Slice 3 — 3-Agent CLI Providers + Hardening** (`c272e2d` NEU-152 / `127382a` NEU-163, approved NEU-162 + NEU-169): `src/deliberation/providers.py` + `tests/test_deliberation_providers.py` (60 tests; anti-spoofing identity enforcement, strict `proposal_id`/timeout validation, prose JSON fallback).
+- **Current `main` standalone test suite:** `159 passed` (`test_core_engine.py`, `test_council_store.py`, `test_robinhood_mcp.py`, `test_deliberation_providers.py`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (enforces 8+ hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -27,16 +27,12 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **Workflow Branching:** Implementer works on isolated branches from `main` in `/paperclip/neuros/trading-council`; every slice requires `NeurOs Reviewer` approval + `pytest` pass before Lead merges to `main`.
 
 ## 4. Known Issues / Hardening Follow-ups
-- **`NEU-160` (under review in `NEU-168`, branch `hardening/neu-160-robinhood-mcp` @ `f7f7885`, before `NEU-154`):** Fail-closed guards in `src/connectors/robinhood_mcp.py`.
-- **`NEU-163` (`todo`, Slice 3 follow-up):** Enforce caller-authenticated `agent_name`/`voter_agent`, reject `None`/`bool` `proposal_id`, finite `timeout_seconds`, and prose JSON fallback in `src/deliberation/providers.py`.
+- All Slice 1–3 hardening items (`NEU-158`, `NEU-160`, `NEU-163`) are independently approved and merged into `main`.
 - `neuros` Python package is not installed in `/opt/neuros/venv`, so `tests/test_workflows.py` needs `neuros` on `PYTHONPATH`; keep all v2 `src/` modules and tests standalone.
 
 ## 5. Active / Next Milestone (NEU-146 v2 Flywheel)
-- **Active Review (`in_progress`):** `NEU-168` (`NeurOs Reviewer` reviewing `NEU-160` `hardening/neu-160-robinhood-mcp`).
-- **Queued (`todo`, 2 disjoint tracks for `NeurOs Implementer`):**
-  - `NEU-153` (Slice 4): 3-round deliberation engine + PolicyEngine gate (`src/deliberation/engine.py`).
-  - `NEU-163` (Hardening): Provider parser identity & validation (`src/deliberation/providers.py`).
-- **Backlog (pipelined):**
-  - `NEU-154` (Slice 5): Wire deliberation & live portfolio sync into workflows + `run.py` — waits on `NEU-153`, `NEU-160`.
+- **Active (`in_progress`):** `NEU-153` (Slice 4: 3-round deliberation engine + PolicyEngine gate, `src/deliberation/engine.py`, `NeurOs Implementer` in `/tmp/wt-neu-153`).
+- **Backlog (ready to pipeline in parallel once `NEU-153` merges):**
+  - `NEU-154` (Slice 5): Wire deliberation & live portfolio sync into workflows + `run.py` — waits on `NEU-153`.
   - `NEU-155` (Slice 6): Discussion Board Web API & UI (`src/web/`, port `33107`) — waits on `NEU-153`.
   - `NEU-156` (Slice 7): Hosting config (systemd + Tailscale Serve + Compose) & E2E verification — waits on `NEU-154`, `NEU-155`.
