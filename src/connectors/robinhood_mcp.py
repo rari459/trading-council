@@ -551,12 +551,17 @@ class RobinhoodMCPConnector:
             default="",
         )
 
-        return {
+        snapshot: dict[str, Any] = {
             "equity": round(equity, 2),
             "buying_power": round(buying_power, 2),
             "cash": round(cash, 2),
             "account_nickname": nickname,
         }
+        for container in (data, unwrapped, raw):
+            if isinstance(container, dict) and "agentic_allowed" in container:
+                snapshot["agentic_allowed"] = container["agentic_allowed"]
+                break
+        return snapshot
 
     def get_positions(self) -> list[dict[str, Any]]:
         """Fetch and normalize open positions for data.json & _position_helpers.py."""
