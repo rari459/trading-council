@@ -10,8 +10,8 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v2 Slice 2 — Robinhood MCP Connector + Hardening** (`c8f1ad9` NEU-151 / `b0279c1` NEU-160, approved NEU-159 + NEU-168): `src/connectors/robinhood_mcp.py` + `tests/test_robinhood_mcp.py` (55 tests; intent/`order_params` consistency, fail-closed duplicate & sleeve guards, one-account `"MCP"` guard, finite timeout).
 - **v2 Slice 3 — 3-Agent CLI Providers + Hardening** (`c272e2d` NEU-152 / `127382a` NEU-163, approved NEU-162 + NEU-169): `src/deliberation/providers.py` + `tests/test_deliberation_providers.py` (60 tests; anti-spoofing identity enforcement, strict `proposal_id`/timeout validation, prose JSON fallback).
 - **v2 Slice 4 — 3-Round Deliberation Engine + Hardening** (`9cf6cee` NEU-153 / `cb2c9d6` NEU-171, approved NEU-170 + NEU-176): `src/deliberation/engine.py` + `tests/test_deliberation_engine.py` (24 tests; parallel Round 1/2 via `ThreadPoolExecutor`, deterministic `>=2/3` consensus, anti-self-vote/duplicate protection, strict ISO `run_date`, payload sequence guards, JSON-safe `to_dict()`, failure cleanup, full `PolicyEngine` gate + intra-session risk accumulation).
-- **v2 Slice 6 — Council Discussion Board Web API & UI** (`753363b` NEU-155, approved NEU-174): `src/web/{__init__.py,server.py,static/index.html}` + `tests/test_web_ui.py` (4 integration tests; stdlib `ThreadingHTTPServer` on `127.0.0.1:33107`, `/health`, `/api/sessions`, `/api/sessions/<id>`, async `POST /api/sessions/trigger` with `202`/`409` guard, zero-CDN XSS-safe mobile UI).
-- **Current `main` standalone test suite:** `187 passed` (`test_core_engine.py`, `test_council_store.py`, `test_robinhood_mcp.py`, `test_deliberation_providers.py`, `test_deliberation_engine.py`, `test_web_ui.py`).
+- **v2 Slice 6 — Council Discussion Board Web API & UI + Hardening** (`753363b` NEU-155 / `0580190` NEU-175, approved NEU-174 + NEU-179): `src/web/{__init__.py,server.py,static/index.html}` + `tests/test_web_ui.py` (7 integration tests; stdlib `ThreadingHTTPServer` on `127.0.0.1:33107`, `/health`, `/api/sessions`, `/api/sessions/<id>`, async `POST /api/sessions/trigger` with `202`/`409`/`411` guards, strict `run_date`, `do_HEAD`, tightened CSP, canonical consensus + bool guard, zero-CDN XSS-safe mobile UI with chained polling & error feedback).
+- **Current `main` standalone test suite:** `190 passed` (`test_core_engine.py`, `test_council_store.py`, `test_robinhood_mcp.py`, `test_deliberation_providers.py`, `test_deliberation_engine.py`, `test_web_ui.py`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (enforces 8+ hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -31,12 +31,11 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **Workflow Branching:** Implementer works on isolated branches from `main` in `/paperclip/neuros/trading-council`; every slice requires `NeurOs Reviewer` approval + `pytest` pass before Lead merges to `main`.
 
 ## 4. Known Issues / Hardening Follow-ups
-- `NEU-175` (`todo`, `NeurOs Implementer`): Non-blocking hardening on `src/web/` (reuse `required_consensus_approvals`, bool guard, `do_HEAD`, `411` chunked guard, strict `run_date`, CSP tighten, UI polling UX fixes).
+- None currently open on `main`.
 - `neuros` Python package is not installed in `/opt/neuros/venv`, so `tests/test_workflows.py` needs `neuros` on `PYTHONPATH`; keep all v2 `src/` modules and tests standalone.
 
 ## 5. Active / Next Milestone (NEU-146 v2 Flywheel)
-- **Active / Queued (disjoint files for `NeurOs Implementer`):**
-  - `NEU-154` (Slice 5, `todo`, `high`): Wire deliberation & live portfolio sync into `workflows/*.py` + `run.py` (draft on `feat/v2-workflow-wiring`).
-  - `NEU-175` (Hardening, `todo`, `medium`): `src/web/` follow-ups from `NEU-174`.
+- **Active Independent Review (`in_progress`, `NeurOs Reviewer`):**
+  - `NEU-180` (reviewing `NEU-154` Slice 5 on `feat/v2-workflow-wiring` @ `2e3631d`: workflow deliberation & live portfolio sync wiring).
 - **Backlog:**
-  - `NEU-156` (Slice 7): Hosting config (systemd + Tailscale Serve + Compose) & E2E verification — waits on `NEU-154` and `NEU-175`.
+  - `NEU-156` (Slice 7): Hosting config (systemd + Tailscale Serve + Compose) & E2E verification — ready to promote as soon as `NEU-180` approves and `NEU-154` merges to `main`.
