@@ -10,11 +10,13 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v3 Slice 2A (`NEU-189`, review `NEU-200` APPROVED, merged `fdbc6bc`)**: 12 read-only Robinhood MCP research helpers (`src/connectors/robinhood_mcp.py`, `tests/test_robinhood_research_helpers.py`; `258 passed`).
 - **v3 Slice 3 (`NEU-190`, review `NEU-201` APPROVED, merged `d66afe1`)**: Persistent Multi-Round IC Thread Store (`src/council_store.py`, `tests/test_council_store_v3.py`; 6 v3 tables + CRUD; `266 passed`).
 - **v3 Slice 4A (`NEU-192`, review `NEU-202` APPROVED, merged `e9156c7`)**: IC Memo Schemas, Prompts & Consensus State Machine (`src/deliberation/ic_models.py`, `tests/test_ic_models.py`; `287 passed`).
+- **v3 Slice 2B (`NEU-191`, review `NEU-204` APPROVED, merged `07f90c3`)**: Deep Research Toolkit & Structured Citations (`src/research/`, `tests/test_research_toolkit.py`; `299 passed`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (immutable `COUNCIL.md` hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
 - `src/desks/{registry,router}.py`: `DeskSpec`, `DeskRegistry` (4 core: `macro_catalyst`, `quant_technicals`, `fundamental_balance_sheet`, `risk_red_team`; 3 specialists: `options_structure`, `strategy_designer`, `sector_specialist`), `ProviderPoolRouter` (diversity-first rotation, health/cooldown, isolated same-provider subagent failover).
 - `src/connectors/{robinhood_mcp,portfolio_sync}.py`: `JsonRpcMCPTransport`, `RobinhoodMCPConnector` (portfolio/account + fail-closed order execution + 12 read-only research helpers: `get_financials`, `get_equity_fundamentals`, `get_sec_filing_index`, `get_sec_filing_facts`, `get_earnings_calendar`, `get_earnings_results`, `get_equity_historicals`, `get_index_historicals`, `get_equity_quotes`, `get_option_chains`, `run_scan`, `get_politician_trades`), `load_portfolio_snapshot`.
+- `src/research/toolkit.py`: `ResearchCitation`, `ResearchPacket` (`format_for_prompt`), `ResearchConnectorProtocol`, `ResearchToolkit` (`gather_fundamental_packet`, `gather_technical_packet`, `gather_options_packet`, `gather_macro_catalyst_packet`, `gather_red_team_packet`, `gather_for_desk`).
 - `src/council_store.py`: `CouncilStore` (`from_env()`, `init_schema()`, Postgres `trading_council` schema / SQLite; v2 tables + v3 tables `research_threads`, `memo_revisions`, `thread_replies`, `research_citations`, `desk_runs`, `ic_memory` + CRUD/query APIs).
 - `src/deliberation/{providers,engine,ic_models}.py`: `CLIProviderRunner`, `DeliberationEngine`, `TradeProposal`, `CritiqueVote`; v3 IC models (`InvestmentMemo`, `RedTeamReply`, `RoundEvaluation`, anti-spoofing parsers, origination/red-team/revision prompt builders, fail-closed `>= 2/3` `evaluate_round_consensus`).
 - `src/web/{server.py,static/index.html}`: `CouncilWebServer`, `CouncilRequestHandler`.
@@ -32,6 +34,6 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - `scheduler.py:456` imports `neuros.runtime.ApprovalRejected` directly instead of `workflows/_neuros_compat.py` (causes 2 failures in `test_scheduler.py` without `neuros` pkg); fix in v3 Slice 7 (`NEU-197`).
 
 ## 5. Active / Next Milestone — Trading Council v3 (`NEU-187`)
-- **Active (`in_progress`):** `NEU-191` (Slice 2B: `src/research/` Deep Research Toolkit & Structured Citations).
-- **Queued (`todo`, disjoint slices):** `NEU-193` (Slice 6A: `src/web/server.py` IC Web API), `NEU-199` (`src/desks/router.py` hardening), `NEU-203` (`src/deliberation/ic_models.py` hardening).
-- **Downstream Backlog:** `NEU-194` (Slice 4B `ic_engine.py`, unblocks after `NEU-191`), `NEU-195` (Slice 6B UI, unblocks after `NEU-193`), `NEU-196` (Slice 5 auto-exec, unblocks after `NEU-194`), `NEU-197` (Slice 7 DBOS schedules + E2E).
+- **Active (`in_progress`):** `NEU-193` (Slice 6A: `src/web/server.py` IC Web API Routes).
+- **Queued (`todo`, disjoint slices):** `NEU-194` (Slice 4B: `src/deliberation/ic_engine.py`, promoted after `NEU-191` merge), `NEU-199` (`src/desks/router.py` hardening), `NEU-203` (`src/deliberation/ic_models.py` hardening).
+- **Downstream Backlog:** `NEU-195` (Slice 6B UI, unblocks after `NEU-193`), `NEU-196` (Slice 5 auto-exec, unblocks after `NEU-194`), `NEU-197` (Slice 7 DBOS schedules + E2E).
