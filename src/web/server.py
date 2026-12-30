@@ -134,8 +134,13 @@ def _default_trigger_session(
     """Default on-demand deliberation runner when no custom trigger_fn is injected.
 
     Always defaults to ``dry_run=True`` and runs the 3-round DeliberationEngine
-    against the configured ``CouncilStore``.
+    against the configured ``CouncilStore`` using a read-only live Robinhood MCP
+    portfolio snapshot (falling back to ``data.json`` if offline).
     """
+    from src.connectors.portfolio_sync import (
+        build_account_state_from_snapshot,
+        load_portfolio_snapshot,
+    )
     from src.deliberation.engine import DeliberationEngine
     from src.deliberation.providers import CLIProviderRunner
     from src.policy import AccountState
@@ -143,15 +148,26 @@ def _default_trigger_session(
     _ = dry_run  # DeliberationEngine only deliberates & gates; never places live orders.
     _ = session_id  # DeliberationEngine allocates its own persisted session_id.
     effective_date = run_date or datetime.now(timezone.utc).date().isoformat()
-    snapshot = {
-        "run_date": effective_date,
-        "trigger_source": trigger_source,
-        "dry_run": bool(dry_run),
-        "account": {"equity_usd": 1000.0},
-        "positions": [],
-    }
-    account_state = AccountState(equity_usd=1000.0)
-    engine = DeliberationEngine(providers=CLIProviderRunner(), store=store)
+    try:
+        snapshot = load_portfolio_snapshot(live_sync=True, fallback_on_error=True)
+        snapshot["run_date"] = effective_date
+        snapshot["trigger_source"] = trigger_source
+        snapshot["dry_run"] = bool(dry_run)
+        account_state = build_account_state_from_snapshot(snapshot)
+    except Exception as exc:
+        logger.warning("Portfolio sync unavailable for trigger (%s); using fallback stub", exc)
+        snapshot = {
+            "run_date": effective_date,
+            "trigger_source": trigger_source,
+            "dry_run": bool(dry_run),
+            "account": {"equity_usd": 1000.0},
+            "positions": [],
+        }
+        account_state = AccountState(equity_usd=1000.0)
+    engine = DeliberationEngine(
+        providers=CLIProviderRunner(extra_args={"codex": ["--skip-git-repo-check"]}),
+        store=store,
+    )
     result = engine.run_session(
         snapshot=snapshot,
         account_state=account_state,

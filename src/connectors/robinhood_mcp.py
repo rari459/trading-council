@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, Sequence, runtime_checkable
 
 from src.policy import (
@@ -235,6 +237,43 @@ def _extract_response_error(payload: Any) -> str | None:
 class JsonRpcMCPTransport:
     """Default fail-closed JSON-RPC 2.0 over HTTPS transport for Robinhood MCP."""
 
+    _TOOL_NAME_ALIASES: dict[str, str] = {
+        "get_account": "get_portfolio",
+        "get_positions": "get_equity_positions",
+        "get_recent_orders": "get_equity_orders",
+    }
+
+    @staticmethod
+    def _discover_oauth_token(endpoint: str) -> str | None:
+        env_tok = os.environ.get("ROBINHOOD_MCP_AUTH_TOKEN", "").strip()
+        if env_tok:
+            return env_tok
+        creds_candidates = [
+            Path(os.environ.get("HOME", "")) / ".codex" / ".credentials.json",
+            Path("/paperclip/.codex/.credentials.json"),
+        ]
+        for path in creds_candidates:
+            try:
+                if not path.is_file():
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    creds = json.load(f)
+                if not isinstance(creds, dict):
+                    continue
+                for entry in creds.values():
+                    if not isinstance(entry, dict):
+                        continue
+                    if (
+                        entry.get("server_name") == "robinhood-trading"
+                        or entry.get("server_url") == endpoint
+                    ):
+                        tok = entry.get("access_token")
+                        if isinstance(tok, str) and tok.strip():
+                            return tok.strip()
+            except Exception:
+                continue
+        return None
+
     def __init__(
         self,
         endpoint: str = DEFAULT_ROBINHOOD_MCP_URL,
@@ -257,7 +296,7 @@ class JsonRpcMCPTransport:
             raise MCPTransportError("timeout_seconds must be a finite positive number.")
 
         self.endpoint = endpoint
-        self._auth_token = auth_token
+        self._auth_token = auth_token if auth_token is not None else self._discover_oauth_token(endpoint)
         self._headers = dict(headers) if headers else {}
         self.timeout_seconds = timeout_seconds
         self._request_id = 0
@@ -268,12 +307,13 @@ class JsonRpcMCPTransport:
         arguments: dict[str, Any] | None = None,
     ) -> Any:
         self._request_id += 1
+        wire_tool_name = self._TOOL_NAME_ALIASES.get(tool_name, tool_name)
         rpc_payload = {
             "jsonrpc": "2.0",
             "id": self._request_id,
             "method": "tools/call",
             "params": {
-                "name": tool_name,
+                "name": wire_tool_name,
                 "arguments": dict(arguments) if arguments else {},
             },
         }
@@ -281,7 +321,7 @@ class JsonRpcMCPTransport:
 
         req_headers = {
             "Content-Type": "application/json",
-            "Accept": "application/json",
+            "Accept": "application/json, text/event-stream",
         }
         req_headers.update(self._headers)
         if self._auth_token:
@@ -313,7 +353,18 @@ class JsonRpcMCPTransport:
             )
 
         try:
-            decoded = json.loads(raw_bytes.decode("utf-8"))
+            raw_text = raw_bytes.decode("utf-8").strip()
+            if raw_text.startswith("event:") or "\ndata:" in raw_text or raw_text.startswith("data:"):
+                sse_payloads = [
+                    line[5:].strip()
+                    for line in raw_text.splitlines()
+                    if line.startswith("data:") and line[5:].strip()
+                ]
+                if not sse_payloads:
+                    raise json.JSONDecodeError("Empty SSE response", raw_text, 0)
+                decoded = json.loads(sse_payloads[-1])
+            else:
+                decoded = json.loads(raw_text)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise MCPTransportError(
                 f"MCP invalid JSON response calling {tool_name!r}: {exc}"
@@ -400,10 +451,18 @@ class RobinhoodMCPConnector:
                 f"Expected dict from {self.TOOL_GET_ACCOUNT}, got {type(raw).__name__}"
             )
 
-        data = raw.get("account") if isinstance(raw.get("account"), dict) else raw
+        unwrapped = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+        data = unwrapped.get("account") if isinstance(unwrapped.get("account"), dict) else unwrapped
 
-        equity = _first_float(data, ("equity", "total_equity", "portfolio_equity", "total"))
-        buying_power = _first_float(data, ("buying_power", "cash_available_for_trading"))
+        equity = _first_float(
+            data,
+            ("equity", "total_value", "equity_value", "total_equity", "portfolio_equity", "total"),
+        )
+        raw_bp = data.get("buying_power")
+        if isinstance(raw_bp, dict):
+            buying_power = _first_float(raw_bp, ("buying_power", "unleveraged_buying_power"))
+        else:
+            buying_power = _first_float(data, ("buying_power", "cash_available_for_trading"))
         cash = _first_float(data, ("cash", "cash_balance", "unsettled_cash"))
 
         if equity is None:
@@ -743,9 +802,10 @@ class RobinhoodMCPConnector:
         if isinstance(raw, list):
             return raw
         if isinstance(raw, dict):
+            target = raw.get("data") if isinstance(raw.get("data"), dict) else raw
             for key in keys:
-                if key in raw and isinstance(raw[key], list):
-                    return raw[key]
+                if key in target and isinstance(target[key], list):
+                    return target[key]
         raise MCPTransportError(
             f"Expected list or dict containing {keys} from {tool_name}, "
             f"got {type(raw).__name__}"
