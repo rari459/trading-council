@@ -87,6 +87,35 @@ def test_unsupported_dsn_scheme_rejected() -> None:
         CouncilStore("mysql://user:pass@localhost/db")
 
 
+def test_from_env_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("COUNCIL_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    # 1. Fallback to default when neither env var is set
+    default_store = CouncilStore.from_env(default="sqlite:///:memory:", schema="custom_schema")
+    assert default_store.dsn == "sqlite:///:memory:"
+    assert default_store.backend == "sqlite"
+    assert default_store.schema == "custom_schema"
+
+    # 2. DATABASE_URL used when COUNCIL_DATABASE_URL is unset
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.internal:5432/app")
+    db_url_store = CouncilStore.from_env()
+    assert db_url_store.dsn == "postgresql://user:pass@db.internal:5432/app"
+    assert db_url_store.backend == "postgres"
+
+    # 3. COUNCIL_DATABASE_URL takes precedence over DATABASE_URL
+    monkeypatch.setenv("COUNCIL_DATABASE_URL", "postgresql://council:pw@council-db:5432/council")
+    council_store = CouncilStore.from_env()
+    assert council_store.dsn == "postgresql://council:pw@council-db:5432/council"
+    assert council_store.backend == "postgres"
+
+    # 4. Custom env_var takes precedence over DATABASE_URL
+    monkeypatch.setenv("CUSTOM_COUNCIL_DSN", "sqlite:///custom.db")
+    custom_store = CouncilStore.from_env(env_var="CUSTOM_COUNCIL_DSN")
+    assert custom_store.dsn == "sqlite:///custom.db"
+    assert custom_store.backend == "sqlite"
+
+
 # ---------------------------------------------------------------------------
 # SQLite :memory: and file-backed lifecycle tests
 # ---------------------------------------------------------------------------
@@ -342,6 +371,16 @@ class TestCouncilStorePostgresMocked:
         assert "TIMESTAMPTZ" in joined
         assert "BOOLEAN" in joined
 
+        expected_session_indexes = [
+            "CREATE INDEX IF NOT EXISTS idx_council_proposals_session ON trading_council.council_proposals (session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_council_critiques_session ON trading_council.council_critiques (session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_council_votes_session ON trading_council.council_votes (session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_policy_verdicts_session ON trading_council.policy_verdicts (session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_execution_records_session ON trading_council.execution_records (session_id)",
+        ]
+        for idx_stmt in expected_session_indexes:
+            assert idx_stmt in sql_stmts
+
     def test_postgres_uses_percent_s_placeholders_and_bool_params(self) -> None:
         fake_conn = _FakePgConnection()
         store = CouncilStore(
@@ -422,3 +461,109 @@ class TestCouncilStorePostgresMocked:
         assert rows[0]["started_at"] == "2026-12-30T14:00:00+00:00"
         assert "%s" in fake_conn.executed[0][0]
         assert fake_conn.executed[0][1] == (5,)
+
+    def test_postgres_reconnects_when_cached_connection_closed(self) -> None:
+        conns = [_FakePgConnection(), _FakePgConnection()]
+        created: list[_FakePgConnection] = []
+
+        def factory() -> _FakePgConnection:
+            conn = conns[len(created)]
+            created.append(conn)
+            return conn
+
+        store = CouncilStore(
+            "postgresql://neuros:secret@localhost:5432/neuros",
+            connection_factory=factory,
+        )
+
+        store.create_session("2026-12-30", "scheduled")
+        assert len(created) == 1
+        assert len(conns[0].executed) == 1
+
+        # Simulate server-side dropped/closed connection
+        conns[0].closed = True
+
+        store.create_session("2026-12-31", "manual")
+        assert len(created) == 2
+        assert store._conn is conns[1]
+        assert len(conns[1].executed) == 1
+        assert conns[1].commits == 1
+
+    def test_postgres_dead_connection_rollback_failure_preserves_original_error_and_resets_conn(
+        self,
+    ) -> None:
+        class _BrokenSocketCursor(_FakePgCursor):
+            def execute(self, sql: str, params: Any = None) -> None:
+                raise ConnectionError("server closed the connection unexpectedly")
+
+        class _BrokenRollbackConnection(_FakePgConnection):
+            def rollback(self) -> None:
+                self.rollbacks += 1
+                raise OSError("broken pipe during rollback")
+
+        dead_conn = _BrokenRollbackConnection()
+        dead_conn.next_cursor = _BrokenSocketCursor(dead_conn.executed)
+        fresh_conn = _FakePgConnection()
+        conns = [dead_conn, fresh_conn]
+        calls = 0
+
+        def factory() -> _FakePgConnection:
+            nonlocal calls
+            conn = conns[calls]
+            calls += 1
+            return conn
+
+        store = CouncilStore(
+            "postgresql://neuros:secret@localhost:5432/neuros",
+            connection_factory=factory,
+        )
+
+        with pytest.raises(ConnectionError, match="server closed the connection unexpectedly"):
+            store.create_session("2026-12-30")
+
+        assert dead_conn.rollbacks == 1
+        assert store._conn is None
+
+        # Next operation should transparently reconnect using the factory
+        store.create_session("2026-12-30", "retry")
+        assert calls == 2
+        assert store._conn is fresh_conn
+        assert fresh_conn.commits == 1
+
+    def test_postgres_closed_connection_after_error_resets_cached_conn(self) -> None:
+        class _ClosingOnErrorCursor(_FakePgCursor):
+            def __init__(self, conn: _FakePgConnection) -> None:
+                super().__init__(conn.executed)
+                self._conn = conn
+
+            def execute(self, sql: str, params: Any = None) -> None:
+                self._conn.closed = True
+                raise RuntimeError("connection dropped mid-query")
+
+        first_conn = _FakePgConnection()
+        first_conn.next_cursor = _ClosingOnErrorCursor(first_conn)
+        second_conn = _FakePgConnection()
+        conns = [first_conn, second_conn]
+        calls = 0
+
+        def factory() -> _FakePgConnection:
+            nonlocal calls
+            conn = conns[calls]
+            calls += 1
+            return conn
+
+        store = CouncilStore(
+            "postgresql://neuros:secret@localhost:5432/neuros",
+            connection_factory=factory,
+        )
+
+        with pytest.raises(RuntimeError, match="connection dropped mid-query"):
+            store.create_session("2026-12-30")
+
+        assert first_conn.rollbacks == 1
+        assert store._conn is None
+
+        store.create_session("2026-12-30", "after-reconnect")
+        assert calls == 2
+        assert store._conn is second_conn
+        assert second_conn.commits == 1
