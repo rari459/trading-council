@@ -687,3 +687,312 @@ class TestFailClosedTransport:
         ok_resp.__exit__.return_value = False
         with mock.patch("urllib.request.urlopen", return_value=ok_resp):
             assert transport.call_tool("get_account") == {"equity": 1900.0, "cash": 100.0}
+
+
+# ---------------------------------------------------------------------------
+# Fail-closed hardening guards (NEU-160)
+# ---------------------------------------------------------------------------
+
+
+class TestHardeningGuards:
+    @pytest.mark.parametrize(
+        "key,bad_value",
+        [
+            ("symbol", "GOOGL"),
+            ("ticker", "AAPL"),
+            ("chain_symbol", "GOOG"),
+            ("underlying_symbol", "GOOGL270115C00200000"),
+            ("symbol", ""),
+        ],
+    )
+    def test_order_params_ticker_mismatch_fails_closed_zero_mcp_calls(
+        self, key: str, bad_value: str
+    ) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [],
+                "review_equity_order": {"ok": True},
+                "place_equity_order": {"id": "should-never-happen"},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO", side="buy"),
+            _healthy_account(),
+            {key: bad_value, "side": "buy", "amount": 150.0},
+            dry_run=False,
+        )
+
+        assert result.allowed is False
+        assert result.status == "rejected_policy"
+        assert key in (result.error or "")
+        assert transport.calls == []
+
+    @pytest.mark.parametrize(
+        "key,bad_value",
+        [
+            ("side", "sell"),
+            ("direction", "sell"),
+            ("action", "sell"),
+            ("side", ""),
+        ],
+    )
+    def test_order_params_side_mismatch_fails_closed_zero_mcp_calls(
+        self, key: str, bad_value: str
+    ) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [],
+                "review_equity_order": {"ok": True},
+                "place_equity_order": {"id": "should-never-happen"},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO", side="buy"),
+            _healthy_account(),
+            {"symbol": "NVO", key: bad_value, "amount": 150.0},
+            dry_run=False,
+        )
+
+        assert result.allowed is False
+        assert result.status == "rejected_policy"
+        assert key in (result.error or "")
+        assert transport.calls == []
+
+    def test_order_params_matching_occ_symbol_and_case_insensitive_side_allowed(self) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [],
+                "review_option_order": {"ok": True},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=False)
+
+        result = conn.execute_order(
+            _valid_option_intent(ticker="NVDA", dte=35),
+            _healthy_account(),
+            {
+                "symbol": "NVDA270115C00150000",
+                "underlying_symbol": "nvda",
+                "side": " BUY ",
+                "contracts": 1,
+            },
+        )
+
+        assert result.allowed is True
+        assert result.status == "dry_run_reviewed"
+        assert transport.called_tools == ["get_recent_orders", "review_option_order"]
+
+    @pytest.mark.parametrize(
+        "order_state",
+        ["unknown", "submitted", "pending_cancel", "triggering", "", None],
+    )
+    def test_duplicate_guard_fails_closed_on_unrecognized_or_missing_states(
+        self, order_state: str | None
+    ) -> None:
+        order_entry: dict[str, Any] = {"id": "ord-ambig", "symbol": "NVO", "side": "buy"}
+        if order_state is not None:
+            order_entry["state"] = order_state
+
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [order_entry],
+                "review_equity_order": {"ok": True},
+                "place_equity_order": {"id": "should-never-happen"},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO", side="buy"),
+            _healthy_account(),
+            {"symbol": "NVO", "side": "buy", "amount": 150.0},
+            dry_run=False,
+        )
+
+        assert result.allowed is False
+        assert result.status == "rejected_duplicate"
+        assert transport.called_tools == ["get_recent_orders"]
+
+    @pytest.mark.parametrize(
+        "terminal_state",
+        ["filled", "cancelled", "canceled", "rejected", "failed", "expired", "voided"],
+    )
+    def test_duplicate_guard_ignores_all_terminal_states(self, terminal_state: str) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [
+                    {"id": "ord-term", "symbol": "NVO", "side": "buy", "state": terminal_state}
+                ],
+                "review_equity_order": {"ok": True},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=False)
+
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO", side="buy"),
+            _healthy_account(),
+            {"symbol": "NVO", "side": "buy", "amount": 150.0},
+        )
+
+        assert result.allowed is True
+        assert result.status == "dry_run_reviewed"
+        assert transport.called_tools == ["get_recent_orders", "review_equity_order"]
+
+    def test_build_account_state_counts_unlabelled_positions_conservatively(self) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_account": {"equity": 1900.0, "buying_power": 400.0, "cash": 200.0},
+                "get_positions": [
+                    # Raw MCP position with no sleeve -> must count as active risk & position
+                    {
+                        "symbol": "NVDA",
+                        "quantity": "2",
+                        "average_buy_price": "195.00",
+                        "last_trade_price": "200.00",
+                    },
+                    # Explicit empty sleeve -> also counts as active risk & position
+                    {
+                        "symbol": "AMD",
+                        "quantity": "1",
+                        "average_buy_price": "100.00",
+                        "last_trade_price": "95.00",
+                        "sleeve": "",
+                        "stop_price": 80.0,  # risk = 100 - 80 = 20
+                    },
+                    # Non-active sleeves must be excluded
+                    {
+                        "symbol": "MSFT",
+                        "quantity": "1",
+                        "average_buy_price": "400.00",
+                        "last_trade_price": "410.00",
+                        "sleeve": "Long-term",
+                    },
+                    {
+                        "symbol": "SGOV",
+                        "quantity": "2",
+                        "average_buy_price": "100.00",
+                        "last_trade_price": "100.00",
+                        "sleeve": "Cash parking",
+                    },
+                    {
+                        "symbol": "BIL",
+                        "quantity": "1",
+                        "average_buy_price": "91.00",
+                        "last_trade_price": "91.00",
+                        "sleeve": "cash_parking",
+                    },
+                    {
+                        "symbol": "VOO",
+                        "quantity": "0.5",
+                        "average_buy_price": "500.00",
+                        "last_trade_price": "510.00",
+                        "sleeve": "long_term",
+                    },
+                    # Experimental counts toward risk & experimental value, NOT active positions
+                    {
+                        "symbol": "PLTR",
+                        "quantity": "1",
+                        "average_buy_price": "50.00",
+                        "last_trade_price": "55.00",
+                        "sleeve": "Experimental",
+                        "risk_usd": 10.0,
+                    },
+                ],
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport)
+        state = conn.build_account_state()
+
+        # NVDA unlabelled fallback risk = max(cost=390, value=400) = 400.0
+        # AMD unlabelled risk = 20.0; PLTR experimental risk = 10.0 -> total 430.0
+        assert state.open_active_positions == 2
+        assert state.open_active_risk_usd == 430.0
+        assert state.open_experimental_value_usd == 55.0
+
+        # Confirm PolicyEngine blocks a new order against the $400 cap
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO"),
+            state,
+            {"symbol": "NVO", "side": "buy", "amount": 100.0},
+            dry_run=False,
+        )
+        assert result.allowed is False
+        assert result.status == "rejected_policy"
+        assert result.policy_decision is not None
+        assert "account_active_risk_cap" in result.policy_decision.violation_rules
+
+    @pytest.mark.parametrize(
+        "key,bad_account",
+        [
+            ("account_nickname", "AI-informed"),
+            ("account_name", "Individual"),
+            ("account_nickname", "Roth IRA"),
+        ],
+    )
+    def test_one_account_guard_blocks_non_mcp_account_zero_mcp_calls(
+        self, key: str, bad_account: str
+    ) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [],
+                "review_equity_order": {"ok": True},
+                "place_equity_order": {"id": "should-never-happen"},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        result = conn.execute_order(
+            _valid_equity_intent(ticker="NVO", side="buy"),
+            _healthy_account(),
+            {"symbol": "NVO", "side": "buy", "amount": 150.0, key: bad_account},
+            dry_run=False,
+        )
+
+        assert result.allowed is False
+        assert result.status == "rejected_policy"
+        assert "MCP" in (result.error or "")
+        assert transport.calls == []
+
+    @pytest.mark.parametrize(
+        "extra_params",
+        [
+            {"account_nickname": "MCP"},
+            {"account_name": " mcp "},
+            {"account_nickname": ""},
+            {"account_name": None},
+        ],
+    )
+    def test_one_account_guard_allows_mcp_or_empty_account(
+        self, extra_params: dict[str, Any]
+    ) -> None:
+        transport = MockMCPTransport(
+            {
+                "get_recent_orders": [],
+                "review_equity_order": {"ok": True},
+            }
+        )
+        conn = RobinhoodMCPConnector(transport=transport, live_writes_enabled=False)
+
+        params = {"symbol": "NVO", "side": "buy", "amount": 150.0, **extra_params}
+        result = conn.execute_order(_valid_equity_intent(), _healthy_account(), params)
+
+        assert result.allowed is True
+        assert result.status == "dry_run_reviewed"
+        assert transport.called_tools == ["get_recent_orders", "review_equity_order"]
+
+    @pytest.mark.parametrize(
+        "bad_timeout",
+        [float("nan"), float("inf"), float("-inf"), 0, -1.5, False, True],
+    )
+    def test_jsonrpc_transport_rejects_non_finite_or_non_positive_timeout(
+        self, bad_timeout: Any
+    ) -> None:
+        with pytest.raises(MCPTransportError, match="timeout_seconds"):
+            JsonRpcMCPTransport(
+                endpoint=DEFAULT_ROBINHOOD_MCP_URL,
+                timeout_seconds=bad_timeout,
+            )

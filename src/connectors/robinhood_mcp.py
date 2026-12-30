@@ -50,17 +50,15 @@ _OPTION_INSTRUMENTS = frozenset(
     }
 )
 
-_OPEN_ORDER_STATES = frozenset(
+_TERMINAL_ORDER_STATES = frozenset(
     {
-        "open",
-        "pending",
-        "queued",
-        "unconfirmed",
-        "confirmed",
-        "partially_filled",
-        "new",
-        "working",
-        "accepted",
+        "filled",
+        "cancelled",
+        "canceled",
+        "rejected",
+        "failed",
+        "expired",
+        "voided",
     }
 )
 
@@ -76,8 +74,20 @@ _REJECTED_STATUSES = frozenset(
     }
 )
 
-_ACTIVE_SLEEVES = frozenset({"active", "swing"})
+_NON_ACTIVE_SLEEVES = frozenset(
+    {
+        "long-term",
+        "long_term",
+        "cash parking",
+        "cash_parking",
+    }
+)
 _EXPERIMENTAL_SLEEVES = frozenset({"experimental"})
+
+_ORDER_PARAM_TICKER_KEYS = ("symbol", "ticker", "chain_symbol", "underlying_symbol")
+_ORDER_PARAM_SIDE_KEYS = ("side", "direction", "action")
+_ORDER_PARAM_ACCOUNT_KEYS = ("account_nickname", "account_name")
+_ALLOWED_ACCOUNT_NICKNAME = "mcp"
 
 _PLAN_STOP_RE = re.compile(
     r"\bstop\b[^;$]*?\$\s*(\d[\d,]*(?:\.\d+)?)",
@@ -238,8 +248,13 @@ class JsonRpcMCPTransport:
             raise MCPTransportError(
                 f"Invalid MCP endpoint {endpoint!r}: HTTPS URL with host is required."
             )
-        if timeout_seconds <= 0:
-            raise MCPTransportError("timeout_seconds must be positive.")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise MCPTransportError("timeout_seconds must be a finite positive number.")
 
         self.endpoint = endpoint
         self._auth_token = auth_token
@@ -534,13 +549,15 @@ class RobinhoodMCPConnector:
         open_experimental_value_usd = 0.0
 
         for pos in pos_list:
-            sleeve = str(pos.get("sleeve", "")).strip().lower()
-            if sleeve in _ACTIVE_SLEEVES:
-                open_active_positions += 1
-                open_active_risk_usd += _compute_position_risk_usd(pos)
-            elif sleeve in _EXPERIMENTAL_SLEEVES:
+            sleeve = str(pos.get("sleeve", "") or "").strip().lower()
+            if sleeve in _NON_ACTIVE_SLEEVES:
+                continue
+            if sleeve in _EXPERIMENTAL_SLEEVES:
                 val = _first_float(pos, ("value", "cost")) or 0.0
                 open_experimental_value_usd += max(0.0, val)
+                open_active_risk_usd += _compute_position_risk_usd(pos)
+            else:
+                open_active_positions += 1
                 open_active_risk_usd += _compute_position_risk_usd(pos)
 
         return AccountState(
@@ -578,7 +595,7 @@ class RobinhoodMCPConnector:
         effective_dry_run = bool(dry_run or not self.live_writes_enabled)
         engine = policy_engine or self.policy_engine
 
-        # 1. Deterministic policy evaluation (never touch MCP if rejected)
+        # 1. Deterministic policy evaluation & payload guards (never touch MCP if rejected)
         decision = engine.evaluate(intent, account)
         if not decision.allowed:
             reasons = "; ".join(v.message for v in decision.violations)
@@ -588,6 +605,16 @@ class RobinhoodMCPConnector:
                 dry_run=effective_dry_run,
                 policy_decision=decision,
                 error=reasons or "Rejected by PolicyEngine.",
+            )
+
+        param_error = self._validate_order_params(intent, order_params)
+        if param_error is not None:
+            return ExecutionResult(
+                allowed=False,
+                status="rejected_policy",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                error=param_error,
             )
 
         # 2. Duplicate-order guard (COUNCIL.md rules 4 & 6)
@@ -725,6 +752,49 @@ class RobinhoodMCPConnector:
         )
 
     @staticmethod
+    def _validate_order_params(
+        intent: OrderIntent,
+        order_params: dict[str, Any],
+    ) -> str | None:
+        """Fail-closed validation of order_params against intent and one-account policy."""
+        expected_ticker = _normalize_ticker(intent.ticker)
+        for key in _ORDER_PARAM_TICKER_KEYS:
+            if key in order_params and order_params[key] is not None:
+                val = order_params[key]
+                if not isinstance(val, str) or _normalize_ticker(val) != expected_ticker:
+                    return (
+                        f"Order params mismatch for {key!r}: {val!r} does not match "
+                        f"intent ticker {expected_ticker!r}."
+                    )
+
+        expected_side = intent.side.strip().lower()
+        for key in _ORDER_PARAM_SIDE_KEYS:
+            if key in order_params and order_params[key] is not None:
+                val = order_params[key]
+                if not isinstance(val, str) or val.strip().lower() != expected_side:
+                    return (
+                        f"Order params mismatch for {key!r}: {val!r} does not match "
+                        f"intent side {expected_side!r}."
+                    )
+
+        for key in _ORDER_PARAM_ACCOUNT_KEYS:
+            if key in order_params and order_params[key] is not None:
+                val = order_params[key]
+                if not isinstance(val, str):
+                    return (
+                        f"Invalid {key!r} value {val!r}: only the 'MCP' account "
+                        f"is permitted (COUNCIL.md Protected Core Rule #3)."
+                    )
+                cleaned = val.strip()
+                if cleaned and cleaned.lower() != _ALLOWED_ACCOUNT_NICKNAME:
+                    return (
+                        f"Order targets unauthorized account {cleaned!r} via {key!r}: "
+                        f"only the 'MCP' account is permitted (COUNCIL.md Protected Core Rule #3)."
+                    )
+
+        return None
+
+    @staticmethod
     def _find_duplicate_open_order(
         intent: OrderIntent,
         recent_orders: Sequence[dict[str, Any]],
@@ -733,11 +803,11 @@ class RobinhoodMCPConnector:
         target_side = intent.side.strip().lower()
 
         for order in recent_orders:
-            state = str(order.get("state", "")).strip().lower()
-            if state not in _OPEN_ORDER_STATES:
+            state = str(order.get("state", "") or "").strip().lower()
+            if state in _TERMINAL_ORDER_STATES:
                 continue
-            order_symbol = _normalize_ticker(str(order.get("ticker", "")))
-            order_side = str(order.get("side", "")).strip().lower()
+            order_symbol = _normalize_ticker(str(order.get("ticker", "") or ""))
+            order_side = str(order.get("side", "") or "").strip().lower()
             if order_symbol == target_symbol and order_side == target_side:
                 return order
         return None
