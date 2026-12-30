@@ -133,6 +133,10 @@ def _validate_citations(
     *,
     allow_empty: bool = True,
 ) -> list[dict[str, Any]]:
+    if citations is None:
+        if allow_empty:
+            return []
+        raise ValueError(f"{field_name} must contain at least one citation")
     if isinstance(citations, (str, bytes)) or not isinstance(citations, Sequence):
         raise ValueError(f"{field_name} must be a list of citation dicts")
     normalized: list[dict[str, Any]] = []
@@ -913,8 +917,13 @@ def build_revision_prompt(
     prior_dict = (
         prior_memo.to_dict() if isinstance(prior_memo, InvestmentMemo) else dict(prior_memo)
     )
-    prior_version = int(prior_dict.get("version_num", 1))
-    next_version = min(prior_version + 1, MAX_VERSION_NUM)
+    prior_version = _require_int_in_range(
+        prior_dict.get("version_num", 1),
+        "version_num",
+        min_value=MIN_VERSION_NUM,
+        max_value=MAX_VERSION_NUM - 1,
+    )
+    next_version = prior_version + 1
 
     normalized_replies: list[dict[str, Any]] = []
     open_gaps: list[str] = []
