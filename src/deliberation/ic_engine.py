@@ -1265,11 +1265,31 @@ def run_ic_pass(
         research_toolkit=toolkit,
         store=store,
     )
-    return engine.run_full_ic_cycle(
-        snapshot,
-        session_id=session_id,
+    persisted_sid = store.create_session(
         run_date=effective_date,
+        trigger_source=trigger_source,
+        snapshot=snapshot,
     )
+    try:
+        result = engine.run_full_ic_cycle(
+            snapshot,
+            session_id=persisted_sid,
+            run_date=effective_date,
+        )
+        store.complete_session(
+            persisted_sid,
+            status="completed",
+            summary=(
+                f"v3 IC cycle: originated={len(result.origination.threads)}, "
+                f"approved={len(result.approved_thread_ids)}, "
+                f"in_revision={len(result.in_revision_thread_ids)}, "
+                f"killed={len(result.killed_thread_ids)}"
+            ),
+        )
+        return result
+    except Exception:
+        store.complete_session(persisted_sid, status="failed", summary="v3 IC cycle failed")
+        raise
 
 
 __all__ = [
