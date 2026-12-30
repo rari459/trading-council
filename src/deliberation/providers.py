@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -709,7 +710,8 @@ class CLIProviderRunner:
         provider = _normalize_agent_name(agent_name)
         extra = list(self.extra_args.get(provider, ()))
         if provider == "gemini":
-            return ["gemini", *extra, "-p", prompt], None
+            gemini_bin = os.environ.get("TRADING_COUNCIL_GEMINI_BIN", "").strip() or "gemini"
+            return [gemini_bin, *extra, "-p", prompt], None
         if provider == "codex":
             return ["codex", "exec", *extra, "-"], prompt
         if provider == "claude":
