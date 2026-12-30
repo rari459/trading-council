@@ -20,6 +20,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v3 Hardening (`NEU-210`, review `NEU-214` APPROVED, merged `3390dba`)**: Hardened `src/web/static/index.html` `LIVE FILL` badge gating, `apiFetch()` network error handling + button recovery, and async list/detail race guards (`tests/test_web_ui.py`; `329 passed`).
 - **v3 Hardening (`NEU-203`, review `NEU-217` APPROVED, merged `2af5fe3`)**: Hardened `src/deliberation/ic_models.py` (`_validate_citations` null tolerance when `allow_empty=True`, strict `prior_version` range validation in `build_revision_prompt`; `tests/test_ic_models.py`; `332 passed`).
 - **v3 Slice 5 (`NEU-196` + safety fixes `NEU-216`, review `NEU-218` APPROVED, merged `06dc5d7`)**: Fail-Closed Auto-Execution Pipeline (`src/execution/auto_executor.py`, `workflows/daily_council_pass.py`, `src/connectors/robinhood_mcp.py`, `tests/test_auto_execution.py`; `353 passed`).
+- **v3 Slice 7B (`NEU-219`, review `NEU-220` APPROVED, merged `502fae6`)**: Full v3 E2E Verification Suite (`tests/test_v3_ic_e2e.py`; 9 E2E tests covering desk failover, citations, multi-round `OPEN -> REVISE -> v2 -> APPROVE`, fail-closed auto-execution, Web UI/API, and domain isolation; `362 passed`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (immutable `COUNCIL.md` hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -42,5 +43,5 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - `scheduler.py:456` imports `neuros.runtime.ApprovalRejected` directly instead of `workflows/_neuros_compat.py` (causes 2 failures in `test_scheduler.py` without `neuros` pkg); fixed in Slice 7A (`NEU-197`).
 
 ## 5. Active / Next Milestone — Trading Council v3 (`NEU-187`)
-- **Active (`todo`, 2 disjoint final slices):** `NEU-197` (Slice 7A: DBOS Durable Schedules & Origination/Post-Mortem Workflows) and `NEU-219` (Slice 7B: Full v3 E2E Verification Suite `tests/test_v3_ic_e2e.py`).
-- **Next:** Verify independent `NeurOs Reviewer` approvals for `NEU-197` & `NEU-219`, merge both to `main`, run full standalone pytest suite, and close Epic `NEU-187`.
+- **Active (`in_progress`, final slice):** `NEU-197` (Slice 7A: DBOS Durable Schedules & Origination/Post-Mortem Workflows — `workflows/daily_ic_origination.py`, `workflows/twice_weekly_report.py`, `neuros.yaml`, `scheduler.py`, `tests/test_scheduler.py`).
+- **Next:** Verify independent `NeurOs Reviewer` approval for `NEU-197`, merge to `main`, run full standalone pytest suite (including `tests/test_scheduler.py`), and close Epic `NEU-187`.
