@@ -8,6 +8,13 @@ from src.deliberation.engine import (
     proposal_to_order_intent,
     required_consensus_approvals,
 )
+from src.deliberation.ic_engine import (
+    ICCycleResult,
+    InvestmentCommitteeEngine,
+    OriginatedThreadResult,
+    OriginationResult,
+    RedTeamRoundResult,
+)
 from src.deliberation.ic_models import (
     DEFAULT_MAX_ROUNDS,
     InvestmentMemo,
@@ -55,14 +62,19 @@ __all__ = [
     "DEFAULT_MAX_ROUNDS",
     "DeliberationEngine",
     "DeliberationProvider",
+    "ICCycleResult",
+    "InvestmentCommitteeEngine",
     "InvestmentMemo",
     "JSONExtractionError",
     "MAX_VERSION_NUM",
     "MIN_VERSION_NUM",
     "MemoKind",
+    "OriginatedThreadResult",
+    "OriginationResult",
     "ProposalOutcome",
     "ProviderCallResult",
     "RedTeamReply",
+    "RedTeamRoundResult",
     "RoundEvaluation",
     "RoundStatus",
     "SUPPORTED_PROVIDERS",
