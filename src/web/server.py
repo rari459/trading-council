@@ -962,6 +962,16 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(HTTPStatus.NOT_FOUND, "Thread not found")
             return
 
+        if (
+            action == "veto"
+            and str(thread.get("status") or "").strip().upper() == "EXECUTED"
+        ):
+            self._send_error_json(
+                HTTPStatus.CONFLICT,
+                "Cannot veto a thread that has already been executed",
+            )
+            return
+
         verdict = "CIO_VETO" if action == "veto" else "CIO_COMMENT"
         round_num = max(1, int(thread.get("current_round") or 1))
         revision_id = thread.get("latest_revision_id")
