@@ -8,6 +8,7 @@ Pure-Python domain module (zero ``neuros`` imports).
 from __future__ import annotations
 
 import hashlib
+import math
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -83,6 +84,30 @@ def _normalize_provider(provider: str) -> str:
     return cleaned
 
 
+def _validate_cooldown_seconds(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"cooldown_seconds must be a finite number >= 0 or None, got {value!r}"
+        )
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0:
+        raise ValueError(
+            f"cooldown_seconds must be a finite number >= 0 or None, got {value!r}"
+        )
+    return result
+
+
+def _normalize_desk_key(desk: DeskSpec | str) -> str:
+    if isinstance(desk, DeskSpec):
+        return desk.desk_id
+    desk_id = str(desk).strip().lower().replace("-", "_")
+    if not desk_id:
+        raise ValueError("desk_id must be a non-empty string")
+    return desk_id
+
+
 def _parse_run_date(run_date: date | datetime | str | None) -> date | None:
     if run_date is None:
         return None
@@ -144,7 +169,7 @@ def build_isolated_desk_prompt(
             f"Task:\n{task_prompt.strip()}\n"
         )
 
-    desk_id = str(desk).strip().lower()
+    desk_id = str(desk).strip().lower().replace("-", "_")
     if not desk_id:
         raise ValueError("desk must be a DeskSpec or non-empty desk_id string")
     return (
@@ -218,10 +243,7 @@ class ProviderPoolRouter:
     ) -> None:
         if isinstance(failure_threshold, bool) or failure_threshold < 1:
             raise ValueError("failure_threshold must be an integer >= 1")
-        if cooldown_seconds is not None and (
-            isinstance(cooldown_seconds, bool) or cooldown_seconds < 0.0
-        ):
-            raise ValueError("cooldown_seconds must be >= 0 or None")
+        validated_cooldown = _validate_cooldown_seconds(cooldown_seconds)
 
         if runner is None:
             pool = tuple(
@@ -244,7 +266,7 @@ class ProviderPoolRouter:
         self.providers: tuple[str, ...] = tuple(dict.fromkeys(pool))
         self.registry = registry or DeskRegistry()
         self.failure_threshold = failure_threshold
-        self.cooldown_seconds = cooldown_seconds
+        self.cooldown_seconds = validated_cooldown
         self._clock = clock
         self._lock = threading.RLock()
         self._health: dict[str, ProviderHealth] = {
@@ -280,6 +302,14 @@ class ProviderPoolRouter:
                     result.append(prov)
             return result
 
+    def _require_pool_provider(self, provider: str) -> str:
+        prov = _normalize_provider(provider)
+        if prov not in self._health:
+            raise ValueError(
+                f"Provider {prov!r} is not configured in router pool {self.providers}"
+            )
+        return prov
+
     def mark_unhealthy(
         self,
         provider: str,
@@ -288,10 +318,11 @@ class ProviderPoolRouter:
         failure_kind: str | None = None,
         cooldown_seconds: float | None = None,
     ) -> None:
-        prov = _normalize_provider(provider)
+        prov = self._require_pool_provider(provider)
+        validated_cooldown = _validate_cooldown_seconds(cooldown_seconds)
         kind = failure_kind or classify_failure(reason)
         effective_cooldown = (
-            self.cooldown_seconds if cooldown_seconds is None else cooldown_seconds
+            self.cooldown_seconds if validated_cooldown is None else validated_cooldown
         )
         with self._lock:
             health = self._health[prov]
@@ -307,7 +338,7 @@ class ProviderPoolRouter:
             )
 
     def mark_healthy(self, provider: str) -> None:
-        prov = _normalize_provider(provider)
+        prov = self._require_pool_provider(provider)
         with self._lock:
             health = self._health[prov]
             health.healthy = True
@@ -347,7 +378,7 @@ class ProviderPoolRouter:
         return kind
 
     def get_health(self, provider: str) -> ProviderHealth:
-        prov = _normalize_provider(provider)
+        prov = self._require_pool_provider(provider)
         with self._lock:
             health = self._health[prov]
             self._refresh_cooldown_locked(health)
@@ -388,20 +419,17 @@ class ProviderPoolRouter:
 
         assignments: dict[str, str] = {}
         for idx, desk in enumerate(desks):
-            desk_id = desk.desk_id if isinstance(desk, DeskSpec) else str(desk).strip().lower()
-            if not desk_id:
-                raise ValueError("desk_id must be a non-empty string")
+            desk_id, _ = self._resolve_desk(desk)
             assignments[desk_id] = rotated[idx % len(rotated)]
         return assignments
 
     def _resolve_desk(self, desk: DeskSpec | str) -> tuple[str, DeskSpec | str]:
         if isinstance(desk, DeskSpec):
             return desk.desk_id, desk
-        desk_id = str(desk).strip().lower()
-        if not desk_id:
-            raise ValueError("desk must be a DeskSpec or non-empty desk_id string")
+        desk_id = _normalize_desk_key(desk)
         try:
-            return desk_id, self.registry.get(desk_id)
+            resolved = self.registry.get(desk_id)
+            return resolved.desk_id, resolved
         except KeyError:
             return desk_id, desk_id
 
@@ -434,7 +462,12 @@ class ProviderPoolRouter:
         failover_reason: str | None = None
         candidates: list[str] = []
 
-        if self.is_healthy(primary):
+        if primary not in self._health:
+            failover_from = primary
+            failover_reason = (
+                f"not_in_pool: provider {primary!r} is not configured in router pool {self.providers}"
+            )
+        elif self.is_healthy(primary):
             candidates.append(primary)
         else:
             primary_health = self.get_health(primary)

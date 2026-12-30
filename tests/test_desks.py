@@ -434,7 +434,130 @@ def test_classify_failure_and_isolated_prompt_helpers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. Domain Isolation (Zero `neuros` imports in src/desks/)
+# 5. Edge-Case Hardening (NEU-199: Subset Pool, Cooldown NaN, Desk ID Norm)
+# ---------------------------------------------------------------------------
+
+
+def test_subset_pool_provider_validation_and_clean_failover() -> None:
+    def executor(
+        cmd: Sequence[str], stdin_text: str | None, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        provider = _extract_provider_from_cmd(cmd)
+        return subprocess.CompletedProcess(
+            list(cmd),
+            0,
+            stdout=json.dumps({"provider": provider}),
+            stderr="",
+        )
+
+    runner = CLIProviderRunner(providers=("gemini", "codex"), command_executor=executor)
+    router = ProviderPoolRouter(runner=runner, providers=("gemini", "codex"))
+
+    assert router.is_healthy("claude") is False
+    with pytest.raises(ValueError, match="not configured in router pool"):
+        router.get_health("claude")
+    with pytest.raises(ValueError, match="not configured in router pool"):
+        router.mark_unhealthy("claude", "quota exceeded")
+    with pytest.raises(ValueError, match="not configured in router pool"):
+        router.mark_healthy("claude")
+
+    # run_desk with assigned_provider outside pool must cleanly fail over, not raise KeyError.
+    rec = router.run_desk(
+        "macro_catalyst",
+        "Analyze SPY",
+        assigned_provider="claude",
+        run_date="2026-04-06",
+    )
+    assert rec.status == "ok"
+    assert rec.physical_provider in ("gemini", "codex")
+    assert rec.failover_from == "claude"
+    assert rec.failover_reason is not None and rec.failover_reason.startswith("not_in_pool:")
+    assert rec.is_same_provider_subagent is True
+    assert "claude" not in rec.attempt_providers
+
+    # If all configured providers are also unhealthy, fail gracefully with structured record.
+    router.mark_unhealthy("gemini", "quota")
+    router.mark_unhealthy("codex", "rate limit 429")
+    failed = router.run_desk(
+        "macro_catalyst",
+        "Analyze SPY",
+        assigned_provider="claude",
+        run_date="2026-04-06",
+    )
+    assert failed.status == "failed"
+    assert failed.physical_provider is None
+    assert failed.failover_from == "claude"
+    assert failed.failover_reason is not None and failed.failover_reason.startswith("not_in_pool:")
+
+
+@pytest.mark.parametrize(
+    "bad_cooldown",
+    [float("nan"), float("inf"), float("-inf"), -0.1, -10, True, False, "60"],
+)
+def test_cooldown_seconds_rejects_non_finite_and_invalid_values(
+    bad_cooldown: object,
+) -> None:
+    with pytest.raises(ValueError, match="cooldown_seconds"):
+        ProviderPoolRouter(cooldown_seconds=bad_cooldown)  # type: ignore[arg-type]
+
+    router = ProviderPoolRouter()
+    with pytest.raises(ValueError, match="cooldown_seconds"):
+        router.mark_unhealthy(
+            "gemini",
+            "temporary error",
+            cooldown_seconds=bad_cooldown,  # type: ignore[arg-type]
+        )
+    # Provider state must remain untouched when validation fails.
+    assert router.is_healthy("gemini") is True
+
+
+def test_hyphenated_desk_id_canonicalization_in_router() -> None:
+    invocations: list[tuple[str, str]] = []
+
+    def executor(
+        cmd: Sequence[str], stdin_text: str | None, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        provider = _extract_provider_from_cmd(cmd)
+        prompt = _extract_prompt_from_call(cmd, stdin_text)
+        invocations.append((provider, prompt))
+        return subprocess.CompletedProcess(
+            list(cmd), 0, stdout=json.dumps({"ok": True}), stderr=""
+        )
+
+    runner = CLIProviderRunner(command_executor=executor)
+    router = ProviderPoolRouter(runner=runner)
+
+    resolved_id, resolved_spec = router._resolve_desk("macro-catalyst")
+    assert resolved_id == "macro_catalyst"
+    assert isinstance(resolved_spec, DeskSpec)
+    assert resolved_spec.desk_id == "macro_catalyst"
+
+    custom_id, custom_spec = router._resolve_desk("custom-desk")
+    assert custom_id == "custom_desk"
+    assert custom_spec == "custom_desk"
+
+    assignments = router.assign_desks(
+        ["macro-catalyst", "quant-technicals"],
+        run_date="2026-04-07",
+    )
+    assert set(assignments.keys()) == {"macro_catalyst", "quant_technicals"}
+
+    single = router.run_desk("macro-catalyst", "Check CPI", run_date="2026-04-07")
+    assert single.status == "ok"
+    assert single.logical_desk == "macro_catalyst"
+    assert "[ISOLATED DESK SESSION: macro_catalyst" in invocations[-1][1]
+
+    panel_records = router.run_desks(
+        ["macro-catalyst", "risk-red-team"],
+        {"macro_catalyst": "Macro task", "risk_red_team": "Risk task"},
+        run_date="2026-04-07",
+    )
+    assert [r.logical_desk for r in panel_records] == ["macro_catalyst", "risk_red_team"]
+    assert all(r.status == "ok" for r in panel_records)
+
+
+# ---------------------------------------------------------------------------
+# 6. Domain Isolation (Zero `neuros` imports in src/desks/)
 # ---------------------------------------------------------------------------
 
 
