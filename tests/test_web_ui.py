@@ -1,0 +1,450 @@
+"""Unit & integration tests for Trading Council v2 Discussion Board Web API & UI."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator
+
+import pytest
+
+from src.council_store import CouncilStore
+from src.web.server import CouncilWebServer, create_server
+
+
+def _http_request(
+    base_url: str,
+    path: str,
+    *,
+    method: str = "GET",
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    req_headers = dict(headers or {})
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=body,
+        headers=req_headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, dict(resp.headers.items()), resp.read()
+    except urllib.error.HTTPError as err:
+        return err.code, dict(err.headers.items()), err.read()
+
+
+def _http_json(
+    base_url: str,
+    path: str,
+    *,
+    method: str = "GET",
+    payload: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    body = None
+    headers: dict[str, str] = {}
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    status, _headers, raw = _http_request(base_url, path, method=method, body=body, headers=headers)
+    return status, json.loads(raw.decode("utf-8"))
+
+
+@contextmanager
+def _running_server(
+    store: CouncilStore,
+    *,
+    trigger_fn: Callable[..., Any] | None = None,
+) -> Iterator[tuple[CouncilWebServer, str]]:
+    server = create_server(
+        host="127.0.0.1",
+        port=0,
+        store=store,
+        trigger_fn=trigger_fn,
+        init_schema=True,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    base_url = f"http://{host}:{port}"
+    try:
+        yield server, base_url
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _seed_sample_session(store: CouncilStore, *, session_id: str = "sess-001") -> str:
+    store.create_session(
+        run_date="2026-12-30",
+        trigger_source="scheduled",
+        status="completed",
+        snapshot={"account": {"equity_usd": 1000.0}},
+        summary="proposals=2; consensus_passed=1; policy_allowed=1; policy_blocked=0; consensus_rejected=1",
+        session_id=session_id,
+        started_at="2026-12-30T14:30:00+00:00",
+    )
+
+    p1 = store.save_proposal(
+        session_id=session_id,
+        agent_name="gemini",
+        ticker="AAPL",
+        side="buy",
+        sleeve="active",
+        instrument="stock",
+        thesis="Breakout above 20-day resistance with strong volume.",
+        entry_price=180.0,
+        stop_price=172.0,
+        target_price=196.0,
+        notional_usd=180.0,
+        risk_usd=8.0,
+        horizon="2-4 weeks",
+        proposal_id=f"{session_id}-p1",
+    )
+    store.save_critique(
+        session_id=session_id,
+        proposal_id=p1,
+        reviewer_agent="codex",
+        critique_text="Clean risk/reward and well within sleeve caps.",
+    )
+    store.save_vote(
+        session_id=session_id,
+        proposal_id=p1,
+        voter_agent="codex",
+        verdict="APPROVE",
+        confidence=0.84,
+        rationale="Positive momentum and tight stop.",
+    )
+    store.save_critique(
+        session_id=session_id,
+        proposal_id=p1,
+        reviewer_agent="claude",
+        critique_text="Earnings are 5 weeks out; thesis is sound.",
+    )
+    store.save_vote(
+        session_id=session_id,
+        proposal_id=p1,
+        voter_agent="claude",
+        verdict="APPROVE",
+        confidence=0.78,
+        rationale="Good asymmetry.",
+    )
+    store.save_policy_verdict(
+        session_id=session_id,
+        proposal_id=p1,
+        allowed=True,
+        kill_switch_level="normal",
+        size_multiplier=1.0,
+        violations=[],
+        consensus_approvals=3,
+        consensus_total=3,
+    )
+    store.save_execution_record(
+        session_id=session_id,
+        proposal_id=p1,
+        ticker="AAPL",
+        side="buy",
+        dry_run=True,
+        status="reviewed",
+        review_payload={"estimated_cost": 180.0, "order_type": "limit"},
+        place_payload=None,
+    )
+
+    p2 = store.save_proposal(
+        session_id=session_id,
+        agent_name="codex",
+        ticker="GOOGL",
+        side="buy",
+        sleeve="active",
+        instrument="stock",
+        thesis="Should fail consensus and policy.",
+        entry_price=190.0,
+        stop_price=180.0,
+        target_price=210.0,
+        notional_usd=190.0,
+        risk_usd=10.0,
+        horizon="1-2 weeks",
+        proposal_id=f"{session_id}-p2",
+    )
+    store.save_critique(
+        session_id=session_id,
+        proposal_id=p2,
+        reviewer_agent="claude",
+        critique_text="GOOGL is restricted under COUNCIL.md.",
+    )
+    store.save_vote(
+        session_id=session_id,
+        proposal_id=p2,
+        voter_agent="claude",
+        verdict="REJECT",
+        confidence=0.95,
+        rationale="Banned ticker.",
+    )
+    store.save_policy_verdict(
+        session_id=session_id,
+        proposal_id=p2,
+        allowed=False,
+        kill_switch_level="normal",
+        size_multiplier=1.0,
+        violations=[
+            {"rule": "consensus_not_reached", "message": "Consensus not reached (1/3 approvals)."}
+        ],
+        consensus_approvals=1,
+        consensus_total=3,
+    )
+
+    store.complete_session(
+        session_id=session_id,
+        status="completed",
+        summary="proposals=2; consensus_passed=1; policy_allowed=1; policy_blocked=0; consensus_rejected=1",
+        completed_at="2026-12-30T14:31:00+00:00",
+    )
+    return session_id
+
+
+def test_health_and_index_page(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'board.db'}")
+    with _running_server(store) as (_server, base_url):
+        status, health = _http_json(base_url, "/health")
+        assert status == 200
+        assert health == {"ok": True, "sessions_count": 0, "trigger_running": False}
+
+        _seed_sample_session(store)
+        status, health = _http_json(base_url, "/health")
+        assert status == 200
+        assert health["ok"] is True
+        assert health["sessions_count"] == 1
+
+        status, headers, raw_html = _http_request(base_url, "/")
+        assert status == 200
+        assert "text/html" in headers.get("Content-Type", "")
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert headers.get("X-Frame-Options") == "DENY"
+        assert "Content-Security-Policy" in headers
+
+        html = raw_html.decode("utf-8")
+        assert "Trading Council" in html
+        assert "Run Council Session" in html
+        assert "/api/sessions/trigger" in html
+        # Self-contained UI: zero external CDN scripts or stylesheets
+        assert "https://cdn" not in html
+        assert "http://cdn" not in html
+    store.close()
+
+
+def test_list_sessions_and_session_detail(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'sessions.db'}")
+    with _running_server(store) as (_server, base_url):
+        sid = _seed_sample_session(store, session_id="sess-alpha")
+        store.create_session(
+            run_date="2026-12-31",
+            trigger_source="web_ui",
+            status="running",
+            session_id="sess-beta",
+            started_at="2026-12-31T09:00:00+00:00",
+        )
+
+        # List sessions (default limit=20)
+        status, body = _http_json(base_url, "/api/sessions?limit=20")
+        assert status == 200
+        assert body["limit"] == 20
+        assert len(body["sessions"]) == 2
+        # Ordered newest-first
+        assert body["sessions"][0]["id"] == "sess-beta"
+        assert body["sessions"][0]["counts"] == {
+            "proposals": 0,
+            "consensus_passed": 0,
+            "policy_allowed": 0,
+            "executions": 0,
+        }
+        assert body["sessions"][1]["id"] == sid
+        assert body["sessions"][1]["counts"] == {
+            "proposals": 2,
+            "consensus_passed": 1,
+            "policy_allowed": 1,
+            "executions": 1,
+        }
+
+        # Limit parameter works
+        status, limited = _http_json(base_url, "/api/sessions?limit=1")
+        assert status == 200
+        assert len(limited["sessions"]) == 1
+        assert limited["sessions"][0]["id"] == "sess-beta"
+
+        # Invalid limit returns 400
+        for bad_limit in ("0", "-5", "abc", "999"):
+            status, err = _http_json(base_url, f"/api/sessions?limit={bad_limit}")
+            assert status == 400
+            assert "error" in err
+
+        # Full session detail (200)
+        status, detail = _http_json(base_url, f"/api/sessions/{sid}")
+        assert status == 200
+        assert detail["id"] == sid
+        assert detail["status"] == "completed"
+        assert detail["counts"] == {
+            "proposals": 2,
+            "consensus_passed": 1,
+            "policy_allowed": 1,
+            "executions": 1,
+        }
+        assert len(detail["proposals"]) == 2
+
+        prop1 = detail["proposals"][0]
+        assert prop1["ticker"] == "AAPL"
+        assert prop1["agent_name"] == "gemini"
+        assert prop1["consensus_passed"] is True
+        assert prop1["required_approvals"] == 2
+        assert len(prop1["critiques"]) == 2
+        assert len(prop1["votes"]) == 2
+        assert prop1["policy_verdict"]["allowed"] is True
+        assert len(prop1["execution_records"]) == 1
+        assert prop1["execution_records"][0]["dry_run"] is True
+
+        prop2 = detail["proposals"][1]
+        assert prop2["ticker"] == "GOOGL"
+        assert prop2["consensus_passed"] is False
+        assert prop2["policy_verdict"]["allowed"] is False
+        assert prop2["policy_verdict"]["violations"][0]["rule"] == "consensus_not_reached"
+
+        # Unknown session ID -> 404
+        status, not_found = _http_json(base_url, "/api/sessions/does-not-exist")
+        assert status == 404
+        assert "error" in not_found
+    store.close()
+
+
+def test_trigger_session_async_and_concurrent_conflict() -> None:
+    store = CouncilStore(dsn=":memory:")
+    started_event = threading.Event()
+    release_event = threading.Event()
+    captured_calls: list[dict[str, Any]] = []
+
+    def fake_trigger(
+        store: CouncilStore,
+        *,
+        dry_run: bool = True,
+        trigger_source: str = "web_ui",
+        session_id: str | None = None,
+    ) -> str:
+        captured_calls.append(
+            {"dry_run": dry_run, "trigger_source": trigger_source, "session_id": session_id}
+        )
+        started_event.set()
+        release_event.wait(timeout=5.0)
+        return store.create_session(
+            run_date="2026-12-30",
+            trigger_source=trigger_source,
+            status="completed",
+            session_id=session_id,
+        )
+
+    with _running_server(store, trigger_fn=fake_trigger) as (server, base_url):
+        # First trigger -> 202 Accepted (default dry_run=True)
+        status, accepted = _http_json(base_url, "/api/sessions/trigger", method="POST", payload={})
+        assert status == 202
+        assert accepted["accepted"] is True
+        assert accepted["status"] == "running"
+        assert accepted["dry_run"] is True
+        assert accepted["trigger_source"] == "web_ui"
+        assert isinstance(accepted["session_id"], str) and accepted["session_id"]
+
+        assert started_event.wait(timeout=5.0)
+
+        # Overlapping concurrent trigger -> 409 Conflict
+        status, conflict = _http_json(base_url, "/api/sessions/trigger", method="POST", payload={})
+        assert status == 409
+        assert conflict["status"] == "running"
+        assert conflict["session_id"] == accepted["session_id"]
+        assert "error" in conflict
+
+        # Health reflects trigger_running=True while in progress
+        status, health = _http_json(base_url, "/health")
+        assert status == 200
+        assert health["trigger_running"] is True
+
+        # Release background run and wait for completion
+        release_event.set()
+        assert server.trigger_coordinator.wait_for_idle(timeout=5.0)
+
+        # Session persisted by fake_trigger is now readable via API
+        status, detail = _http_json(base_url, f"/api/sessions/{accepted['session_id']}")
+        assert status == 200
+        assert detail["id"] == accepted["session_id"]
+        assert len(captured_calls) == 1
+        assert captured_calls[0]["dry_run"] is True
+
+        # Next trigger succeeds once prior run finished
+        status, second = _http_json(
+            base_url,
+            "/api/sessions/trigger",
+            method="POST",
+            payload={"dry_run": False, "trigger_source": "cli_test"},
+        )
+        assert status == 202
+        assert second["dry_run"] is False
+        assert second["trigger_source"] == "cli_test"
+        assert server.trigger_coordinator.wait_for_idle(timeout=5.0)
+    store.close()
+
+
+def test_error_handling_and_no_stack_trace_leaks() -> None:
+    store = CouncilStore(dsn=":memory:")
+
+    def failing_trigger() -> None:
+        raise RuntimeError("sensitive internal secret boom")
+
+    with _running_server(store, trigger_fn=failing_trigger) as (server, base_url):
+        # Malformed JSON body -> 400
+        status, _hdrs, raw = _http_request(
+            base_url,
+            "/api/sessions/trigger",
+            method="POST",
+            body=b"{not-valid-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 400
+        assert "error" in json.loads(raw.decode("utf-8"))
+
+        # Non-boolean dry_run -> 400
+        status, err = _http_json(
+            base_url,
+            "/api/sessions/trigger",
+            method="POST",
+            payload={"dry_run": "yes"},
+        )
+        assert status == 400
+        assert "error" in err
+
+        # Background trigger error releases lock and does not expose raw exception text
+        status, accepted = _http_json(base_url, "/api/sessions/trigger", method="POST", payload={})
+        assert status == 202
+        assert server.trigger_coordinator.wait_for_idle(timeout=5.0)
+        snap = server.trigger_coordinator.status_snapshot()
+        assert snap["running"] is False
+        assert snap["last_error"] == "Council session execution failed"
+        assert "secret" not in (snap["last_error"] or "")
+
+        # Unknown routes -> 404 JSON
+        status, err = _http_json(base_url, "/api/unknown")
+        assert status == 404
+        assert "error" in err
+
+        # Unsupported method -> 405 JSON
+        status, _hdrs, raw = _http_request(base_url, "/api/sessions", method="DELETE")
+        assert status == 405
+        assert "error" in json.loads(raw.decode("utf-8"))
+
+        # Simulated internal store error -> 500 JSON with no traceback leak
+        def broken_list_sessions(limit: int = 20) -> list[dict[str, Any]]:
+            raise RuntimeError("db password leaked here")
+
+        server.store.list_sessions = broken_list_sessions  # type: ignore[method-assign]
+        status, err = _http_json(base_url, "/api/sessions")
+        assert status == 500
+        assert err == {"error": "Internal server error"}
+    store.close()

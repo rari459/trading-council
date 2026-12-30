@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trading Council v2 — Discussion Board</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-elev: #121826;
+      --bg-card: #161e2e;
+      --bg-subtle: #1c263a;
+      --border: #26324a;
+      --text: #e8edf7;
+      --text-muted: #93a3bd;
+      --accent: #4f8cff;
+      --accent-hover: #3b7bff;
+      --ok: #22c55e;
+      --ok-bg: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.16);
+      --bad: #ef4444;
+      --bad-bg: rgba(239, 68, 68, 0.15);
+      --info: #38bdf8;
+      --info-bg: rgba(56, 189, 248, 0.15);
+      --gemini: #60a5fa;
+      --codex: #34d399;
+      --claude: #f59e0b;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-subtle: #eef2f9;
+      --border: #d8e0ee;
+      --text: #111827;
+      --text-muted: #52607a;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --ok: #15803d;
+      --ok-bg: rgba(21, 128, 61, 0.12);
+      --warn: #b45309;
+      --warn-bg: rgba(180, 83, 9, 0.12);
+      --bad: #b91c1c;
+      --bad-bg: rgba(185, 28, 28, 0.12);
+      --info: #0369a1;
+      --info-bg: rgba(3, 105, 161, 0.12);
+      --gemini: #2563eb;
+      --codex: #059669;
+      --claude: #d97706;
+      --shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-sub {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      display: inline-block;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text);
+      padding: 8px 12px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .menu-btn {
+      display: none;
+      padding: 7px 10px;
+      font-size: 0.9rem;
+    }
+
+    /* Layout */
+    .layout {
+      display: grid;
+      grid-template-columns: 320px minmax(0, 1fr);
+      min-height: calc(100vh - 59px);
+    }
+
+    .sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--bg-elev);
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 59px);
+      position: sticky;
+      top: 59px;
+    }
+
+    .sidebar-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .session-list {
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .session-item {
+      width: 100%;
+      text-align: left;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-weight: 400;
+    }
+
+    .session-item.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .session-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .session-date {
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+
+    .session-meta {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    .session-counts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.73rem;
+      color: var(--text-muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+    }
+
+    .pill-ok { background: var(--ok-bg); color: var(--ok); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn); }
+    .pill-bad { background: var(--bad-bg); color: var(--bad); }
+    .pill-info { background: var(--info-bg); color: var(--info); }
+
+    .agent-gemini { border-left: 4px solid var(--gemini); }
+    .agent-codex { border-left: 4px solid var(--codex); }
+    .agent-claude { border-left: 4px solid var(--claude); }
+
+    /* Main content */
+    .main {
+      padding: 20px 24px 48px;
+      max-width: 1180px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .banner {
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      margin-bottom: 16px;
+      font-size: 0.85rem;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .banner.visible { display: flex; }
+    .banner-info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info); }
+    .banner-bad { background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); }
+    .banner-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+
+    .section {
+      margin-top: 24px;
+    }
+
+    .section-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      margin: 0 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+
+    .hero-sub {
+      margin: 4px 0 0;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      font-family: var(--mono);
+      word-break: break-all;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .kpi {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+
+    .kpi-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-size: 1.35rem;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 14px;
+    }
+
+    .pitch-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .ticker-badge {
+      font-size: 1.05rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+
+    .thesis {
+      font-size: 0.88rem;
+      margin: 8px 0 12px;
+      white-space: pre-wrap;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .metric-label {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .metric-val {
+      font-size: 0.86rem;
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+
+    .critique-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .critique-row {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+    }
+
+    .critique-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .confidence-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 140px;
+    }
+
+    .confidence-bar {
+      flex: 1;
+      height: 7px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .confidence-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+
+    .confidence-pct {
+      font-size: 0.76rem;
+      font-family: var(--mono);
+      color: var(--text-muted);
+      min-width: 36px;
+      text-align: right;
+    }
+
+    .violation-list {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      color: var(--bad);
+      font-size: 0.84rem;
+    }
+
+    .violation-list li {
+      margin-bottom: 4px;
+    }
+
+    .rule-code {
+      font-family: var(--mono);
+      font-weight: 700;
+      margin-right: 6px;
+    }
+
+    details {
+      margin-top: 8px;
+    }
+
+    summary {
+      cursor: pointer;
+      font-size: 0.8rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    pre.json-box {
+      margin: 8px 0 0;
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-card);
+    }
+
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 35;
+    }
+
+    .drawer-backdrop.open { display: block; }
+
+    @media (max-width: 860px) {
+      .menu-btn { display: inline-flex; align-items: center; }
+      .brand-sub { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(320px, 86vw);
+        max-height: 100vh;
+        z-index: 40;
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+      }
+      .sidebar.open { transform: translateX(0); }
+      .main { padding: 14px 14px 40px; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <button type="button" id="menuBtn" class="menu-btn" aria-label="Toggle sessions list">Sessions</button>
+      <div>
+        <div class="brand-title">Trading Council</div>
+        <span class="brand-sub">v2 Discussion Board · 3-Agent Deliberation</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="healthPill" class="pill pill-info">Connecting...</span>
+      <button type="button" id="themeBtn" aria-label="Toggle color theme">Light</button>
+      <button type="button" id="refreshBtn">Refresh</button>
+      <button type="button" id="triggerBtn" class="btn-primary">Run Council Session</button>
+    </div>
+  </header>
+
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar" aria-label="Council Sessions">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Recent Sessions</span>
+        <span id="sessionCountBadge" class="pill">0</span>
+      </div>
+      <div id="sessionList" class="session-list"></div>
+    </aside>
+
+    <main class="main">
+      <div id="statusBanner" class="banner" role="status" aria-live="polite"></div>
+      <div id="detailRoot">
+        <div class="empty-state">Select a council session or click "Run Council Session" to begin.</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const state = {
+        sessions: [],
+        selectedSessionId: null,
+        selectedDetail: null,
+        triggerRunning: false,
+        pollTimer: null,
+      };
+
+      const els = {
+        menuBtn: document.getElementById("menuBtn"),
+        sidebar: document.getElementById("sidebar"),
+        drawerBackdrop: document.getElementById("drawerBackdrop"),
+        healthPill: document.getElementById("healthPill"),
+        themeBtn: document.getElementById("themeBtn"),
+        refreshBtn: document.getElementById("refreshBtn"),
+        triggerBtn: document.getElementById("triggerBtn"),
+        sessionCountBadge: document.getElementById("sessionCountBadge"),
+        sessionList: document.getElementById("sessionList"),
+        statusBanner: document.getElementById("statusBanner"),
+        detailRoot: document.getElementById("detailRoot"),
+      };
+
+      // Safe DOM helper: never uses innerHTML for untrusted text.
+      function h(tag, props, children) {
+        const node = document.createElement(tag);
+        if (props) {
+          for (const [key, val] of Object.entries(props)) {
+            if (val === null || val === undefined) continue;
+            if (key === "className") {
+              node.className = String(val);
+            } else if (key === "text") {
+              node.textContent = String(val);
+            } else if (key === "style" && typeof val === "object") {
+              Object.assign(node.style, val);
+            } else if (key.startsWith("on") && typeof val === "function") {
+              node.addEventListener(key.slice(2).toLowerCase(), val);
+            } else {
+              node.setAttribute(key, String(val));
+            }
+          }
+        }
+        if (children !== undefined && children !== null) {
+          const list = Array.isArray(children) ? children : [children];
+          for (const child of list) {
+            if (child === null || child === undefined) continue;
+            if (typeof child === "string" || typeof child === "number") {
+              node.appendChild(document.createTextNode(String(child)));
+            } else {
+              node.appendChild(child);
+            }
+          }
+        }
+        return node;
+      }
+
+      function clearNode(node) {
+        while (node.firstChild) node.removeChild(node.firstChild);
+      }
+
+      function fmtMoney(v) {
+        if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
+        return "$" + Number(v).toFixed(2);
+      }
+
+      function fmtTimestamp(ts) {
+        if (!ts) return "—";
+        try {
+          const d = new Date(ts);
+          if (Number.isNaN(d.getTime())) return String(ts);
+          return d.toLocaleString();
+        } catch (_) {
+          return String(ts);
+        }
+      }
+
+      function statusPillClass(status) {
+        const s = String(status || "").toLowerCase();
+        if (s === "completed" || s === "placed" || s === "reviewed" || s === "approved" || s === "approve") return "pill pill-ok";
+        if (s === "running" || s === "partial" || s === "revise" || s === "pending") return "pill pill-warn";
+        if (s === "failed" || s === "rejected" || s === "reject" || s === "blocked" || s === "error") return "pill pill-bad";
+        return "pill pill-info";
+      }
+
+      function agentBorderClass(agentName) {
+        const a = String(agentName || "").toLowerCase();
+        if (a === "gemini") return "agent-gemini";
+        if (a === "codex") return "agent-codex";
+        if (a === "claude") return "agent-claude";
+        return "";
+      }
+
+      function showBanner(kind, message) {
+        clearNode(els.statusBanner);
+        if (!message) {
+          els.statusBanner.className = "banner";
+          return;
+        }
+        els.statusBanner.className = "banner visible banner-" + kind;
+        els.statusBanner.appendChild(h("span", { text: message }));
+      }
+
+      // Theme management
+      function applyTheme(theme) {
+        const normalized = theme === "light" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", normalized);
+        els.themeBtn.textContent = normalized === "dark" ? "Light" : "Dark";
+        try { localStorage.setItem("tc_theme", normalized); } catch (_) {}
+      }
+
+      function initTheme() {
+        let saved = null;
+        try { saved = localStorage.getItem("tc_theme"); } catch (_) {}
+        if (saved === "light" || saved === "dark") {
+          applyTheme(saved);
+        } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+          applyTheme("light");
+        } else {
+          applyTheme("dark");
+        }
+      }
+
+      // Mobile drawer
+      function setDrawerOpen(open) {
+        els.sidebar.classList.toggle("open", open);
+        els.drawerBackdrop.classList.toggle("open", open);
+      }
+
+      async function apiFetch(url, options) {
+        const resp = await fetch(url, options);
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_) {
+          data = { error: "Unexpected response from server" };
+        }
+        return { ok: resp.ok, status: resp.status, data };
+      }
+
+      async function refreshHealth() {
+        try {
+          const { ok, data } = await apiFetch("/health");
+          if (ok && data && data.ok) {
+            state.triggerRunning = Boolean(data.trigger_running);
+            els.healthPill.className = state.triggerRunning ? "pill pill-warn" : "pill pill-ok";
+            els.healthPill.textContent = state.triggerRunning
+              ? "Running Session..."
+              : "Healthy · " + data.sessions_count + " sessions";
+            els.triggerBtn.disabled = state.triggerRunning;
+            els.triggerBtn.textContent = state.triggerRunning ? "Session Running..." : "Run Council Session";
+          } else {
+            els.healthPill.className = "pill pill-bad";
+            els.healthPill.textContent = "Degraded";
+          }
+        } catch (_) {
+          els.healthPill.className = "pill pill-bad";
+          els.healthPill.textContent = "Offline";
+        }
+      }
+
+      function renderSessionList() {
+        clearNode(els.sessionList);
+        els.sessionCountBadge.textContent = String(state.sessions.length);
+
+        if (!state.sessions.length) {
+          els.sessionList.appendChild(
+            h("div", { className: "empty-state", text: "No council sessions recorded yet." })
+          );
+          return;
+        }
+
+        for (const sess of state.sessions) {
+          const counts = sess.counts || {};
+          const isActive = sess.id === state.selectedSessionId;
+          const item = h(
+            "button",
+            {
+              type: "button",
+              className: "session-item" + (isActive ? " active" : ""),
+              onClick: () => {
+                setDrawerOpen(false);
+                selectSession(sess.id);
+              },
+            },
+            [
+              h("div", { className: "session-item-top" }, [
+                h("span", { className: "session-date", text: sess.run_date || "Session" }),
+                h("span", { className: statusPillClass(sess.status), text: sess.status || "unknown" }),
+              ]),
+              h("div", {
+                className: "session-meta",
+                text: (sess.trigger_source || "manual") + " · " + fmtTimestamp(sess.started_at),
+              }),
+              h("div", { className: "session-counts" }, [
+                h("span", { text: "Pitches: " + (counts.proposals || 0) }),
+                h("span", { text: "·" }),
+                h("span", { text: "Consensus: " + (counts.consensus_passed || 0) }),
+                h("span", { text: "·" }),
+                h("span", { text: "Allowed: " + (counts.policy_allowed || 0) }),
+                h("span", { text: "·" }),
+                h("span", { text: "Execs: " + (counts.executions || 0) }),
+              ]),
+            ]
+          );
+          els.sessionList.appendChild(item);
+        }
+      }
+
+      function renderRound1Pitches(proposals) {
+        const section = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Round 1" }),
+            "Agent Pitches",
+          ]),
+        ]);
+
+        if (!proposals.length) {
+          section.appendChild(h("div", { className: "empty-state", text: "No trade proposals in this session." }));
+          return section;
+        }
+
+        const grid = h("div", { className: "cards-grid" });
+        for (const prop of proposals) {
+          const sideUpper = String(prop.side || "").toUpperCase();
+          const sideClass = sideUpper === "BUY" ? "pill pill-ok" : "pill pill-bad";
+          const card = h("article", { className: "card " + agentBorderClass(prop.agent_name) }, [
+            h("div", { className: "pitch-header" }, [
+              h("div", {}, [
+                h("span", { className: "ticker-badge", text: prop.ticker || "—" }),
+                " ",
+                h("span", { className: sideClass, text: sideUpper || "—" }),
+              ]),
+              h("span", { className: "pill", text: prop.agent_name || "agent" }),
+            ]),
+            h("div", { className: "session-meta" }, [
+              (prop.sleeve || "active") + " · " + (prop.instrument || "stock") + (prop.horizon ? " · " + prop.horizon : ""),
+            ]),
+            h("p", { className: "thesis", text: prop.thesis || "No thesis provided." }),
+            h("div", { className: "metrics-grid" }, [
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Entry" }),
+                h("div", { className: "metric-val", text: fmtMoney(prop.entry_price) }),
+              ]),
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Stop" }),
+                h("div", { className: "metric-val", text: fmtMoney(prop.stop_price) }),
+              ]),
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Target" }),
+                h("div", { className: "metric-val", text: fmtMoney(prop.target_price) }),
+              ]),
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Notional" }),
+                h("div", { className: "metric-val", text: fmtMoney(prop.notional_usd) }),
+              ]),
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Risk $" }),
+                h("div", { className: "metric-val", text: fmtMoney(prop.risk_usd) }),
+              ]),
+              h("div", {}, [
+                h("div", { className: "metric-label", text: "Horizon" }),
+                h("div", { className: "metric-val", text: prop.horizon || "—" }),
+              ]),
+            ]),
+          ]);
+          grid.appendChild(card);
+        }
+
+        section.appendChild(grid);
+        return section;
+      }
+
+      function renderRound2Critiques(proposals) {
+        const section = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Round 2" }),
+            "Agent-to-Agent Cross-Critiques & Votes",
+          ]),
+        ]);
+
+        const hasAny = proposals.some(
+          (p) => (p.critiques && p.critiques.length) || (p.votes && p.votes.length)
+        );
+        if (!hasAny) {
+          section.appendChild(h("div", { className: "empty-state", text: "No peer critiques or votes recorded." }));
+          return section;
+        }
+
+        const list = h("div", { className: "critique-list" });
+        for (const prop of proposals) {
+          const critiquesByAgent = new Map();
+          for (const c of prop.critiques || []) {
+            critiquesByAgent.set(c.reviewer_agent, c);
+          }
+          const votesByAgent = new Map();
+          for (const v of prop.votes || []) {
+            votesByAgent.set(v.voter_agent, v);
+          }
+          const reviewers = Array.from(new Set([...critiquesByAgent.keys(), ...votesByAgent.keys()]));
+          if (!reviewers.length) continue;
+
+          const propCard = h("div", { className: "card" }, [
+            h("div", { className: "pitch-header" }, [
+              h("strong", {
+                text: (prop.ticker || "—") + " (" + String(prop.side || "").toUpperCase() + ") pitched by " + (prop.agent_name || "agent"),
+              }),
+              h("span", { className: "pill", text: reviewers.length + " peer review" + (reviewers.length === 1 ? "" : "s") }),
+            ]),
+          ]);
+
+          const rowsWrap = h("div", { className: "critique-list" });
+          for (const reviewer of reviewers) {
+            const c = critiquesByAgent.get(reviewer);
+            const v = votesByAgent.get(reviewer);
+            const verdict = v ? String(v.verdict || "").toUpperCase() : "PENDING";
+            const confRaw = v && typeof v.confidence === "number" ? v.confidence : null;
+            const confPct = confRaw !== null ? Math.max(0, Math.min(100, Math.round(confRaw * 100))) : null;
+
+            const topChildren = [
+              h("div", {}, [
+                h("strong", { text: reviewer }),
+                " ",
+                h("span", { className: statusPillClass(verdict), text: verdict }),
+              ]),
+            ];
+
+            if (confPct !== null) {
+              topChildren.push(
+                h("div", { className: "confidence-wrap", title: "Voter confidence" }, [
+                  h("div", { className: "confidence-bar" }, [
+                    h("div", { className: "confidence-fill", style: { width: confPct + "%" } }),
+                  ]),
+                  h("span", { className: "confidence-pct", text: confPct + "%" }),
+                ])
+              );
+            }
+
+            const rowChildren = [h("div", { className: "critique-top" }, topChildren)];
+            if (c && c.critique_text) {
+              rowChildren.push(h("div", { text: c.critique_text }));
+            }
+            if (v && v.rationale && (!c || v.rationale !== c.critique_text)) {
+              rowChildren.push(
+                h("div", { className: "session-meta", style: { marginTop: "6px" }, text: "Rationale: " + v.rationale })
+              );
+            }
+            rowsWrap.appendChild(h("div", { className: "critique-row" }, rowChildren));
+          }
+
+          propCard.appendChild(rowsWrap);
+          list.appendChild(propCard);
+        }
+
+        section.appendChild(list);
+        return section;
+      }
+
+      function renderRound3Verdicts(proposals) {
+        const section = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Round 3" }),
+            "Consensus & PolicyEngine Verdicts",
+          ]),
+        ]);
+
+        const withVerdicts = proposals.filter((p) => p.policy_verdict);
+        if (!withVerdicts.length) {
+          section.appendChild(h("div", { className: "empty-state", text: "No consensus or policy verdicts recorded yet." }));
+          return section;
+        }
+
+        const grid = h("div", { className: "cards-grid" });
+        for (const prop of withVerdicts) {
+          const pv = prop.policy_verdict;
+          const consensusPassed = Boolean(prop.consensus_passed);
+          const allowed = Boolean(pv.allowed);
+          const approvalsText =
+            pv.consensus_approvals !== null && pv.consensus_total !== null
+              ? pv.consensus_approvals + "/" + pv.consensus_total + " approvals"
+              : "—";
+
+          const cardChildren = [
+            h("div", { className: "pitch-header" }, [
+              h("strong", { text: (prop.ticker || "—") + " · " + (prop.agent_name || "agent") }),
+              h("span", {
+                className: allowed ? "pill pill-ok" : "pill pill-bad",
+                text: allowed ? "POLICY ALLOWED" : "POLICY BLOCKED",
+              }),
+            ]),
+            h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px" } }, [
+              h("span", {
+                className: consensusPassed ? "pill pill-ok" : "pill pill-bad",
+                text: (consensusPassed ? "Consensus Pass" : "Consensus Fail") + " (" + approvalsText + ")",
+              }),
+              pv.kill_switch_level
+                ? h("span", { className: "pill", text: "Kill Switch: " + pv.kill_switch_level })
+                : null,
+              pv.size_multiplier !== null && pv.size_multiplier !== undefined
+                ? h("span", { className: "pill", text: "Size: " + pv.size_multiplier + "x" })
+                : null,
+            ]),
+          ];
+
+          const violations = Array.isArray(pv.violations) ? pv.violations : [];
+          if (violations.length) {
+            const ul = h("ul", { className: "violation-list" });
+            for (const v of violations) {
+              if (v && typeof v === "object") {
+                ul.appendChild(
+                  h("li", {}, [
+                    h("span", { className: "rule-code", text: "[" + (v.rule || "rule") + "]" }),
+                    h("span", { text: v.message || JSON.stringify(v) }),
+                  ])
+                );
+              } else {
+                ul.appendChild(h("li", { text: String(v) }));
+              }
+            }
+            cardChildren.push(ul);
+          } else {
+            cardChildren.push(
+              h("div", { className: "session-meta", text: "All deterministic PolicyEngine guardrails satisfied." })
+            );
+          }
+
+          grid.appendChild(h("div", { className: "card" }, cardChildren));
+        }
+
+        section.appendChild(grid);
+        return section;
+      }
+
+      function renderExecutions(proposals) {
+        const section = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Execution" }),
+            "Execution & Fills Audit",
+          ]),
+        ]);
+
+        const allExecs = [];
+        for (const prop of proposals) {
+          for (const rec of prop.execution_records || []) {
+            allExecs.push({ prop, rec });
+          }
+        }
+
+        if (!allExecs.length) {
+          section.appendChild(
+            h("div", { className: "empty-state", text: "No brokerage review or order execution records for this session." })
+          );
+          return section;
+        }
+
+        const list = h("div", { className: "critique-list" });
+        for (const { prop, rec } of allExecs) {
+          const isDry = Boolean(rec.dry_run);
+          const children = [
+            h("div", { className: "pitch-header" }, [
+              h("div", {}, [
+                h("strong", { text: (rec.ticker || prop.ticker || "—") + " " + String(rec.side || prop.side || "").toUpperCase() }),
+                " ",
+                h("span", {
+                  className: isDry ? "pill pill-warn" : "pill pill-ok",
+                  text: isDry ? "DRY RUN" : "LIVE",
+                }),
+              ]),
+              h("span", { className: statusPillClass(rec.status), text: rec.status || "unknown" }),
+            ]),
+            h("div", { className: "session-meta", text: "Recorded: " + fmtTimestamp(rec.created_at) }),
+          ];
+
+          if (rec.error_message) {
+            children.push(
+              h("div", { style: { color: "var(--bad)", marginTop: "6px", fontSize: "0.84rem" }, text: "Error: " + rec.error_message })
+            );
+          }
+
+          if (rec.review_payload) {
+            children.push(
+              h("details", {}, [
+                h("summary", { text: "Review Payload Audit" }),
+                h("pre", { className: "json-box", text: JSON.stringify(rec.review_payload, null, 2) }),
+              ])
+            );
+          }
+
+          if (rec.place_payload) {
+            children.push(
+              h("details", {}, [
+                h("summary", { text: "Place Order Payload Audit" }),
+                h("pre", { className: "json-box", text: JSON.stringify(rec.place_payload, null, 2) }),
+              ])
+            );
+          }
+
+          list.appendChild(h("div", { className: "card" }, children));
+        }
+
+        section.appendChild(list);
+        return section;
+      }
+
+      function renderSessionDetail(detail) {
+        clearNode(els.detailRoot);
+        if (!detail) {
+          els.detailRoot.appendChild(
+            h("div", { className: "empty-state", text: "Select a council session to inspect its 3-round deliberation." })
+          );
+          return;
+        }
+
+        const counts = detail.counts || { proposals: 0, consensus_passed: 0, policy_allowed: 0, executions: 0 };
+        const proposals = detail.proposals || [];
+
+        const hero = h("section", { className: "card" }, [
+          h("div", { className: "hero-header" }, [
+            h("div", {}, [
+              h("h1", { className: "hero-title", text: "Council Session · " + (detail.run_date || "—") }),
+              h("p", {
+                className: "hero-sub",
+                text: "ID: " + detail.id + " · Trigger: " + (detail.trigger_source || "manual") + " · Started: " + fmtTimestamp(detail.started_at),
+              }),
+            ]),
+            h("span", { className: statusPillClass(detail.status), text: detail.status || "unknown" }),
+          ]),
+          detail.summary
+            ? h("p", { className: "session-meta", style: { marginTop: "10px" }, text: detail.summary })
+            : null,
+          h("div", { className: "kpi-grid" }, [
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Proposals" }),
+              h("div", { className: "kpi-value", text: String(counts.proposals) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Consensus Passed" }),
+              h("div", { className: "kpi-value", text: String(counts.consensus_passed) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Policy Allowed" }),
+              h("div", { className: "kpi-value", text: String(counts.policy_allowed) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Executions" }),
+              h("div", { className: "kpi-value", text: String(counts.executions) }),
+            ]),
+          ]),
+        ]);
+
+        els.detailRoot.appendChild(hero);
+        els.detailRoot.appendChild(renderRound1Pitches(proposals));
+        els.detailRoot.appendChild(renderRound2Critiques(proposals));
+        els.detailRoot.appendChild(renderRound3Verdicts(proposals));
+        els.detailRoot.appendChild(renderExecutions(proposals));
+      }
+
+      async function selectSession(sessionId) {
+        state.selectedSessionId = sessionId;
+        renderSessionList();
+        const { ok, data } = await apiFetch("/api/sessions/" + encodeURIComponent(sessionId));
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to load session detail.");
+          return;
+        }
+        state.selectedDetail = data;
+        renderSessionDetail(data);
+      }
+
+      async function loadSessions(autoSelectFirst) {
+        const { ok, data } = await apiFetch("/api/sessions?limit=20");
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to load sessions.");
+          return;
+        }
+        state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
+        if (data.trigger) {
+          state.triggerRunning = Boolean(data.trigger.running);
+        }
+        renderSessionList();
+
+        if (state.selectedSessionId && state.sessions.some((s) => s.id === state.selectedSessionId)) {
+          await selectSession(state.selectedSessionId);
+        } else if (autoSelectFirst && state.sessions.length) {
+          await selectSession(state.sessions[0].id);
+        } else if (!state.sessions.length) {
+          state.selectedDetail = null;
+          renderSessionDetail(null);
+        }
+      }
+
+      function stopPolling() {
+        if (state.pollTimer !== null) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+        }
+      }
+
+      function startPolling() {
+        stopPolling();
+        state.pollTimer = setInterval(async () => {
+          await refreshHealth();
+          await loadSessions(true);
+          if (!state.triggerRunning) {
+            stopPolling();
+            showBanner("ok", "Council session completed and board refreshed.");
+          }
+        }, 2000);
+      }
+
+      async function triggerSession() {
+        els.triggerBtn.disabled = true;
+        showBanner("info", "Starting on-demand council session (dry run)...");
+        const { ok, status, data } = await apiFetch("/api/sessions/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dry_run: true, trigger_source: "web_ui" }),
+        });
+
+        if (status === 409) {
+          showBanner("info", (data && data.error) || "A council session is already running.");
+          state.triggerRunning = true;
+          startPolling();
+          return;
+        }
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to trigger council session.");
+          await refreshHealth();
+          return;
+        }
+
+        state.triggerRunning = true;
+        showBanner("info", "Council session running (" + (data.session_id || "pending") + "). Live polling active...");
+        await refreshHealth();
+        startPolling();
+      }
+
+      // Wire events
+      els.themeBtn.addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme");
+        applyTheme(cur === "dark" ? "light" : "dark");
+      });
+      els.menuBtn.addEventListener("click", () => {
+        setDrawerOpen(!els.sidebar.classList.contains("open"));
+      });
+      els.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
+      els.refreshBtn.addEventListener("click", async () => {
+        showBanner("", "");
+        await refreshHealth();
+        await loadSessions(true);
+      });
+      els.triggerBtn.addEventListener("click", triggerSession);
+
+      // Boot
+      initTheme();
+      refreshHealth().then(() => loadSessions(true));
+    })();
+  </script>
+</body>
+</html>
