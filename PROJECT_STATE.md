@@ -16,6 +16,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v3 Slice 6B (`NEU-195`, review `NEU-209` APPROVED, merged `a7cfdcb`)**: Investment Committee Discussion Board UI (`src/web/static/index.html`, `tests/test_web_ui.py`; `314 passed`).
 - **v3 Hardening (`NEU-199`, review `NEU-211` APPROVED, merged `debf3f7`)**: Hardened `src/desks/router.py` subset-pool failover, finite `cooldown_seconds`, and canonical `desk_id` normalization (`tests/test_desks.py`; `324 passed`).
 - **v3 Hardening (`NEU-206`, review `NEU-212` APPROVED, merged `d533483`)**: Guarded CIO veto on `EXECUTED` threads (`409 Conflict`, comments still allowed) and added `symbol` filter test coverage (`src/web/server.py`, `tests/test_web_threads_api.py`; `325 passed`).
+- **v3 Hardening (`NEU-208`, review `NEU-213` APPROVED, merged `9550136`)**: Hardened `src/deliberation/ic_engine.py` citation filtering (`reply_id is None`), packet citation deduplication, explicit `revision_id` resolution, and fail-closed `MAX_VERSION_NUM` handling (`tests/test_ic_engine.py`; `329 passed`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (immutable `COUNCIL.md` hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -35,11 +36,10 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 
 ## 4. Known Issues / Hardening Follow-ups
 - `NEU-203` (`todo`): Harden `src/deliberation/ic_models.py` edge cases from `NEU-202` (tolerate `"citations": null` when `allow_empty=True`, reject `prior_version >= MAX_VERSION_NUM` in `build_revision_prompt`).
-- `NEU-208` (`in_progress`): Harden `src/deliberation/ic_engine.py` edge cases from `NEU-207` (exclude peer reply citations in `_memo_from_store_row`, dedupe overlapping packet citations, honor explicit `revision_id` in `run_red_team_round`, fail-closed at `MAX_VERSION_NUM`).
-- `NEU-210` (`todo`): Harden `src/web/static/index.html` UI edge cases from `NEU-209` (gate `LIVE FILL` badge on confirmed live fills, catch `fetch()` rejections in `apiFetch`, guard async list/detail overwrites).
+- `NEU-210` (`in_progress`): Harden `src/web/static/index.html` UI edge cases from `NEU-209` (gate `LIVE FILL` badge on confirmed live fills, catch `fetch()` rejections in `apiFetch`, guard async list/detail overwrites).
 - `scheduler.py:456` imports `neuros.runtime.ApprovalRejected` directly instead of `workflows/_neuros_compat.py` (causes 2 failures in `test_scheduler.py` without `neuros` pkg); fix in v3 Slice 7 (`NEU-197`).
 
 ## 5. Active / Next Milestone — Trading Council v3 (`NEU-187`)
-- **Active (`in_progress`):** `NEU-208` (`src/deliberation/ic_engine.py` hardening).
-- **Queued (`todo`, disjoint slices):** `NEU-196` (Slice 5: `src/execution/auto_executor.py` + `workflows/daily_council_pass.py` Fail-Closed Auto-Execution; branch `feat/v3-auto-execution` @ `d7e289b`), `NEU-203` (`src/deliberation/ic_models.py`), `NEU-210` (`src/web/static/index.html`).
+- **Active (`in_progress`):** `NEU-210` (`src/web/static/index.html` hardening).
+- **Queued (`todo`, disjoint slices):** `NEU-196` (Slice 5: `src/execution/auto_executor.py` + `workflows/daily_council_pass.py` Fail-Closed Auto-Execution; branch `feat/v3-auto-execution` @ `d7e289b`), `NEU-203` (`src/deliberation/ic_models.py`).
 - **Downstream Backlog:** `NEU-197` (Slice 7 DBOS schedules + E2E, unblocks after `NEU-196` merges).
