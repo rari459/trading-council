@@ -377,10 +377,11 @@ def _run_v3_ic_execution_pass(
         )
 
         raw_account = positions_data.get("account")
+        live_synced = bool(
+            (positions_data.get("sync_meta") or {}).get("live_synced", False)
+        )
         account_snapshot: dict[str, Any] | None = None
-        if isinstance(raw_account, dict) and (
-            "agentic_allowed" in raw_account or live_sync or pipeline.connector is None
-        ):
+        if isinstance(raw_account, dict) and (live_synced or pipeline.connector is None):
             account_snapshot = dict(raw_account)
 
         try:

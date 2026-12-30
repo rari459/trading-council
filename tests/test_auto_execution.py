@@ -239,6 +239,60 @@ class TestMemoToOrderIntent:
         with pytest.raises(ValueError, match="invalid action"):
             memo_to_order_intent({"memo_kind": "trade_pick", "symbol": "NVDA", "trade_params": {"action": "hold", "asset_type": "stock"}})
 
+    def test_rejects_mismatched_notional_vs_quantity_and_entry_price(self) -> None:
+        rev = {
+            "memo_kind": "trade_pick",
+            "symbol": "NVDA",
+            "trade_params": {
+                "action": "buy",
+                "asset_type": "stock",
+                "sleeve": "active",
+                "entry_price": 100.0,
+                "stop_price": 95.0,
+                "quantity": 10,
+                "notional_usd": 50.0,
+                "risk_usd": 25.0,
+            },
+        }
+        with pytest.raises(ValueError, match="mismatches"):
+            memo_to_order_intent(rev, trade_date=date(2026, 4, 15))
+
+    def test_rejects_zero_risk_on_non_closing_trade_pick(self) -> None:
+        rev = {
+            "memo_kind": "trade_pick",
+            "symbol": "NVDA",
+            "trade_params": {
+                "action": "buy",
+                "asset_type": "stock",
+                "sleeve": "active",
+                "entry_price": 100.0,
+                "stop_price": 95.0,
+                "quantity": 1.0,
+                "notional_usd": 100.0,
+                "risk_usd": 0.0,
+            },
+        }
+        with pytest.raises(ValueError, match="risk_usd > 0"):
+            memo_to_order_intent(rev, trade_date=date(2026, 4, 15))
+
+        closing_rev = {
+            "memo_kind": "trade_pick",
+            "symbol": "NVDA",
+            "trade_params": {
+                "action": "sell_to_close",
+                "asset_type": "stock",
+                "sleeve": "active",
+                "entry_price": 100.0,
+                "quantity": 1.0,
+                "notional_usd": 100.0,
+                "risk_usd": 0.0,
+            },
+        }
+        closing_intent = memo_to_order_intent(closing_rev, trade_date=date(2026, 4, 15))
+        assert closing_intent is not None
+        assert closing_intent.is_closing is True
+        assert closing_intent.risk_usd == 0.0
+
 
 class TestAutoExecutionPipeline:
     def test_dry_run_default_reviews_without_placing_and_persists_audit(
@@ -348,6 +402,30 @@ class TestAutoExecutionPipeline:
         store = _make_store()
         tid, _ = _seed_approved_thread(store, symbol="NVDA")
         transport = RecordingMCPTransport(_base_transport_responses(agentic_allowed=False))
+        connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        pipeline = AutoExecutionPipeline(store=store, connector=connector)
+        outcome = pipeline.execute_thread(tid, _healthy_account_state())
+
+        assert outcome.allowed is False
+        assert outcome.status == "rejected_agentic_not_allowed"
+        assert outcome.thread_status == "CONSENSUS_APPROVED"
+        assert outcome.agentic_allowed is False
+        assert transport.called_tools == ["get_account"]
+
+        detail = store.get_thread_detail(tid)
+        assert detail is not None
+        assert detail["status"] == "CONSENSUS_APPROVED"
+        assert detail["execution_audit"]["status"] == "rejected_agentic_not_allowed"
+        assert detail["execution_audit"]["agentic_allowed"] is False
+
+    def test_fail_closed_on_non_bool_string_agentic_allowed_records_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(LIVE_EXECUTION_ENV_VAR, "1")
+        store = _make_store()
+        tid, _ = _seed_approved_thread(store, symbol="NVDA")
+        transport = RecordingMCPTransport(_base_transport_responses(agentic_allowed="false"))
         connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
 
         pipeline = AutoExecutionPipeline(store=store, connector=connector)
@@ -646,6 +724,45 @@ class TestDailyCouncilPassV3Wiring:
         detail = store.get_thread_detail(tid)
         assert detail is not None
         assert detail["status"] == "EXECUTED"
+
+    def test_daily_council_pass_does_not_trust_stale_data_json_agentic_allowed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(LIVE_EXECUTION_ENV_VAR, "1")
+        data_file = tmp_path / "data.json"
+        data_file.write_text(
+            json.dumps(
+                {
+                    "account": {"equity": 2000.0, "cash": 1500.0, "agentic_allowed": True},
+                    "positions": [],
+                    "strategies": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        store = _make_store()
+        tid, _ = _seed_approved_thread(store, symbol="NVDA")
+        transport = RecordingMCPTransport(_base_transport_responses(agentic_allowed=False))
+        connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+
+        rec = run_daily_council_pass(
+            run_date="2026-04-15",
+            data_json_path=str(data_file),
+            live_sync=False,
+            store=store,
+            connector=connector,
+        )
+        content = rec["content"]
+        assert len(content["v3_executions"]) == 1
+        execution = content["v3_executions"][0]
+        assert execution["thread_id"] == tid
+        assert execution["status"] == "rejected_agentic_not_allowed"
+        assert execution["allowed"] is False
+        assert execution["agentic_allowed"] is False
+        assert execution["thread_status"] == "CONSENSUS_APPROVED"
+        assert "get_account" in transport.called_tools
+        assert "place_equity_order" not in transport.called_tools
+        assert "place_option_order" not in transport.called_tools
 
 
 def test_execution_package_has_zero_neuros_imports() -> None:

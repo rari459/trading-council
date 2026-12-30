@@ -245,10 +245,23 @@ def memo_to_order_intent(
     contract_multiplier = 100.0 if is_option else 1.0
 
     # Derive notional_usd fail-closed
+    computed_notional: float | None = None
+    if quantity is not None and quantity > 0 and entry_price is not None and entry_price > 0:
+        computed_notional = quantity * entry_price * contract_multiplier
+
     if explicit_notional is not None:
-        notional_usd = explicit_notional
-    elif quantity is not None and quantity > 0 and entry_price is not None and entry_price > 0:
-        notional_usd = quantity * entry_price * contract_multiplier
+        if computed_notional is not None:
+            tol = max(0.01, computed_notional * 1e-4)
+            if abs(explicit_notional - computed_notional) > tol:
+                raise ValueError(
+                    f"trade_pick memo notional_usd ({explicit_notional}) mismatches "
+                    f"quantity * entry_price * multiplier ({computed_notional})"
+                )
+            notional_usd = max(explicit_notional, computed_notional)
+        else:
+            notional_usd = explicit_notional
+    elif computed_notional is not None:
+        notional_usd = computed_notional
     elif (
         explicit_risk is not None
         and explicit_risk > 0
@@ -285,6 +298,10 @@ def memo_to_order_intent(
 
     if risk_usd < 0:
         raise ValueError(f"Derived risk_usd must be >= 0, got {risk_usd}")
+    if not is_closing and risk_usd <= 0:
+        raise ValueError(
+            f"Non-closing trade_pick memo must have risk_usd > 0, got {risk_usd}"
+        )
 
     resolved_date = trade_date or date.today()
     open_interest = _to_int(params.get("open_interest"))
@@ -741,7 +758,7 @@ class AutoExecutionPipeline:
         has_agentic_key = isinstance(snapshot, Mapping) and "agentic_allowed" in snapshot
         raw_agentic = snapshot.get("agentic_allowed") if has_agentic_key else None
         agentic_allowed: bool | None = (
-            raw_agentic if isinstance(raw_agentic, bool) else (bool(raw_agentic) if has_agentic_key else None)
+            True if raw_agentic is True else (False if has_agentic_key else None)
         )
 
         agentic_blocked = False
