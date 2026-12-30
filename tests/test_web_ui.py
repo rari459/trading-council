@@ -634,4 +634,18 @@ def test_v3_ic_board_ui_csp_zero_cdn_and_hooks(tmp_path) -> None:
         assert "Execution Receipt" in html
         assert "Veto & Kill Thread" in html
         assert "Post CIO Comment" in html
+
+        # Hardening (NEU-210): apiFetch network error handling
+        assert "Network error — server unreachable" in html
+        assert "status: 0" in html
+
+        # Hardening (NEU-210): LIVE FILL badge gated on confirmed live fill without rejection
+        assert "isConfirmedLiveFill" in html
+        assert "LIVE (NOT FILLED)" in html
+        assert "LIVE ATTEMPT" in html
+
+        # Hardening (NEU-210): async out-of-order response guards
+        assert "if (state.selectedThreadId !== threadId) return;" in html
+        assert "if (state.selectedSessionId !== sessionId) return;" in html
+        assert "threadsRequestSeq" in html
     store.close()

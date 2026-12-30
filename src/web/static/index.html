@@ -853,6 +853,7 @@
         activeTab: "threads", // "threads" | "sessions"
         // v3 IC Threads state
         threads: [],
+        threadsRequestSeq: 0,
         threadFilter: "ALL",
         selectedThreadId: null,
         selectedThreadDetail: null,
@@ -1039,7 +1040,16 @@
       }
 
       async function apiFetch(url, options) {
-        const resp = await fetch(url, options);
+        let resp;
+        try {
+          resp = await fetch(url, options);
+        } catch (_) {
+          return {
+            ok: false,
+            status: 0,
+            data: { error: "Network error — server unreachable" },
+          };
+        }
         let data = null;
         try {
           data = await resp.json();
@@ -1075,6 +1085,7 @@
           } else {
             els.healthPill.className = "pill pill-bad";
             els.healthPill.textContent = "Degraded";
+            syncTriggerButtons();
           }
         } catch (_) {
           els.healthPill.className = "pill pill-bad";
@@ -1659,14 +1670,43 @@
           exec.error ||
           exec.reason ||
           null;
+        const execStatus = String(exec.status || "").trim().toLowerCase();
+        const isConfirmedLiveFill =
+          !isDry &&
+          !rejectReason &&
+          (execStatus === "filled" || execStatus === "executed" || execStatus === "placed");
+        const isLiveRejectedOrFailed =
+          !isDry &&
+          (Boolean(rejectReason) ||
+            execStatus === "failed" ||
+            execStatus === "rejected" ||
+            execStatus === "blocked" ||
+            execStatus === "error" ||
+            execStatus === "cancelled" ||
+            execStatus === "canceled");
+
+        let modePillClass = "pill pill-warn";
+        let modePillText = "DRY RUN";
+        if (!isDry) {
+          if (isConfirmedLiveFill) {
+            modePillClass = "pill pill-exec";
+            modePillText = "LIVE FILL";
+          } else if (isLiveRejectedOrFailed) {
+            modePillClass = "pill pill-bad";
+            modePillText = "LIVE (NOT FILLED)";
+          } else {
+            modePillClass = "pill pill-warn";
+            modePillText = "LIVE ATTEMPT";
+          }
+        }
 
         const children = [
           h("div", { className: "pitch-header" }, [
             h("div", { className: "badge-row" }, [
               h("strong", { text: "Execution Receipt" }),
               h("span", {
-                className: isDry ? "pill pill-warn" : "pill pill-exec",
-                text: isDry ? "DRY RUN" : "LIVE FILL",
+                className: modePillClass,
+                text: modePillText,
               }),
             ]),
             h("span", { className: statusPillClass(exec.status), text: exec.status || "unknown" }),
@@ -1898,6 +1938,7 @@
         state.selectedThreadId = threadId;
         renderThreadList();
         const { ok, data } = await apiFetch("/api/threads/" + encodeURIComponent(threadId));
+        if (state.selectedThreadId !== threadId) return;
         if (!ok) {
           showBanner("bad", (data && data.error) || "Failed to load IC thread detail.");
           return;
@@ -1907,11 +1948,13 @@
       }
 
       async function loadThreads(autoSelectFirst) {
+        const reqSeq = ++state.threadsRequestSeq;
         let url = "/api/threads?limit=50";
         if (state.threadFilter && state.threadFilter !== "ALL") {
           url += "&status=" + encodeURIComponent(state.threadFilter);
         }
         const { ok, data } = await apiFetch(url);
+        if (reqSeq !== state.threadsRequestSeq) return;
         if (!ok) {
           showBanner("bad", (data && data.error) || "Failed to load IC research threads.");
           return;
@@ -1991,6 +2034,7 @@
         }
         if (!ok) {
           showBanner("bad", (data && data.error) || "Failed to trigger IC pass.");
+          syncTriggerButtons();
           await refreshHealth();
           return;
         }
@@ -2408,6 +2452,7 @@
         state.selectedSessionId = sessionId;
         renderSessionList();
         const { ok, data } = await apiFetch("/api/sessions/" + encodeURIComponent(sessionId));
+        if (state.selectedSessionId !== sessionId) return;
         if (!ok) {
           showBanner("bad", (data && data.error) || "Failed to load session detail.");
           return;
@@ -2504,6 +2549,7 @@
         }
         if (!ok) {
           showBanner("bad", (data && data.error) || "Failed to trigger council session.");
+          syncTriggerButtons();
           await refreshHealth();
           return;
         }
