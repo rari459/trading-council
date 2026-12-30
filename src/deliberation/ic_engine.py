@@ -1229,10 +1229,54 @@ class InvestmentCommitteeEngine:
         )
 
 
+def run_ic_pass(
+    store: CouncilStore,
+    *,
+    dry_run: bool = True,
+    trigger_source: str = "web_ui",
+    run_date: str | None = None,
+    session_id: str | None = None,
+) -> ICCycleResult:
+    """Default entrypoint invoked by the Discussion Board UI ``POST /api/threads/trigger``."""
+    from datetime import timezone as _tz
+
+    from src.connectors.portfolio_sync import load_portfolio_snapshot
+    from src.connectors.robinhood_mcp import RobinhoodMCPConnector
+    from src.deliberation.providers import CLIProviderRunner
+
+    _ = dry_run
+    effective_date = run_date or datetime.now(_tz.utc).date().isoformat()
+    try:
+        snapshot = load_portfolio_snapshot(live_sync=True, fallback_on_error=True)
+    except Exception:
+        snapshot = {"account": {"equity": 1000.0}, "positions": []}
+    snapshot["run_date"] = effective_date
+    snapshot["trigger_source"] = trigger_source
+
+    registry = DeskRegistry()
+    router = ProviderPoolRouter(
+        runner=CLIProviderRunner(extra_args={"codex": ["--skip-git-repo-check"]}),
+        registry=registry,
+    )
+    toolkit = ResearchToolkit(connector=RobinhoodMCPConnector(live_writes_enabled=False))
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+    return engine.run_full_ic_cycle(
+        snapshot,
+        session_id=session_id,
+        run_date=effective_date,
+    )
+
+
 __all__ = [
     "ICCycleResult",
     "InvestmentCommitteeEngine",
     "OriginatedThreadResult",
     "OriginationResult",
     "RedTeamRoundResult",
+    "run_ic_pass",
 ]

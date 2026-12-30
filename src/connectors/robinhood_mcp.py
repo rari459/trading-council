@@ -366,13 +366,28 @@ class JsonRpcMCPTransport:
     ) -> Any:
         self._request_id += 1
         wire_tool_name = self._TOOL_NAME_ALIASES.get(tool_name, tool_name)
+        wire_args = dict(arguments) if arguments else {}
+        acct_num = os.environ.get("ROBINHOOD_MCP_ACCOUNT_NUMBER", "").strip()
+        if (
+            acct_num
+            and "account_number" not in wire_args
+            and wire_tool_name
+            in {
+                "get_portfolio",
+                "get_equity_positions",
+                "get_equity_orders",
+                "get_option_positions",
+                "get_option_orders",
+            }
+        ):
+            wire_args["account_number"] = acct_num
         rpc_payload = {
             "jsonrpc": "2.0",
             "id": self._request_id,
             "method": "tools/call",
             "params": {
                 "name": wire_tool_name,
-                "arguments": dict(arguments) if arguments else {},
+                "arguments": wire_args,
             },
         }
         body = json.dumps(rpc_payload).encode("utf-8")
