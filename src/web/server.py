@@ -1,15 +1,22 @@
-"""Discussion Board HTTP JSON API and static UI server for Trading Council v2.
+"""Discussion Board & Investment Committee HTTP JSON API and static UI server.
 
 Uses Python stdlib ``http.server.ThreadingHTTPServer`` with zero external
 dependencies and zero ``neuros`` imports.
 
 Endpoints
 ---------
+v2 Discussion Board (preserved):
 - ``GET /`` / ``HEAD /`` -> Serves ``src/web/static/index.html``
 - ``GET /health`` / ``HEAD /health`` -> ``{"ok": true, "sessions_count": <int>, "trigger_running": <bool>}``
 - ``GET /api/sessions?limit=20`` -> Recent council sessions with summary counts
 - ``GET /api/sessions/<session_id>`` -> Full 3-round session detail
-- ``POST /api/sessions/trigger`` -> Async on-demand session trigger (202 / 409)
+- ``POST /api/sessions/trigger`` -> Async on-demand v2 session trigger (202 / 409)
+
+v3 Investment Committee Threads:
+- ``GET /api/threads?status=...&limit=50`` -> Persistent IC research threads
+- ``GET /api/threads/<thread_id>`` -> Full thread detail (memo_revisions, replies, citations, desk_runs, audits)
+- ``POST /api/threads/trigger`` -> Async on-demand v3 IC pass trigger (202 / 409)
+- ``POST /api/threads/<thread_id>/challenge`` -> Record CIO comment or veto (veto -> KILLED)
 """
 
 from __future__ import annotations
@@ -29,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
 
-from src.council_store import CouncilStore
+from src.council_store import THREAD_STATUSES, CouncilStore
 from src.deliberation.engine import required_consensus_approvals
 
 logger = logging.getLogger(__name__)
@@ -38,7 +45,12 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 33107
 DEFAULT_SESSIONS_LIMIT = 20
 MAX_SESSIONS_LIMIT = 200
+DEFAULT_THREADS_LIMIT = 50
+MAX_THREADS_LIMIT = 200
 MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KiB
+MAX_CHALLENGE_BODY_CHARS = 16_000
+MAX_CHALLENGE_AUTHOR_CHARS = 128
+VALID_CHALLENGE_ACTIONS = frozenset({"comment", "veto"})
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_HTML_PATH = STATIC_DIR / "index.html"
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -214,6 +226,64 @@ def _invoke_trigger_fn(
     return trigger_fn(**kwargs)
 
 
+def _format_thread_detail(detail: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize a v3 research thread detail payload for the HTTP API.
+
+    Exposes ``memo_revisions`` alongside ``revisions`` (and guarantees list
+    fields for ``replies``, ``citations``, and ``desk_runs``) while preserving
+    ``policy_audit`` and ``execution_audit``.
+    """
+    formatted = dict(detail)
+    revisions = list(formatted.get("revisions") or formatted.get("memo_revisions") or [])
+    formatted["memo_revisions"] = revisions
+    formatted["revisions"] = revisions
+    formatted["replies"] = list(formatted.get("replies") or [])
+    formatted["citations"] = list(formatted.get("citations") or [])
+    formatted["desk_runs"] = list(formatted.get("desk_runs") or [])
+    formatted.setdefault("policy_audit", None)
+    formatted.setdefault("execution_audit", None)
+    return formatted
+
+
+def _default_trigger_ic_pass(
+    store: CouncilStore,
+    *,
+    dry_run: bool = True,
+    trigger_source: str = "web_ui",
+    run_date: str | None = None,
+    session_id: str | None = None,
+) -> str:
+    """Default on-demand v3 IC pass runner when no custom ic_trigger_fn is injected.
+
+    Lazily imports the v3 IC deliberation engine if installed; otherwise raises
+    a clean RuntimeError handled by ``_TriggerCoordinator``.
+    """
+    try:
+        from src.deliberation import ic_engine  # type: ignore[attr-defined]
+    except ImportError as exc:
+        raise RuntimeError("v3 IC deliberation engine is not available") from exc
+
+    runner = getattr(ic_engine, "run_ic_pass", None)
+    if callable(runner):
+        result = _invoke_trigger_fn(
+            runner,
+            store=store,
+            dry_run=dry_run,
+            trigger_source=trigger_source,
+            run_date=run_date,
+            session_id=session_id or str(uuid.uuid4()),
+        )
+        if isinstance(result, str) and result.strip():
+            return result.strip()
+        if isinstance(result, Mapping) and isinstance(result.get("session_id"), str):
+            return result["session_id"]
+        if hasattr(result, "session_id") and isinstance(getattr(result, "session_id"), str):
+            return getattr(result, "session_id")
+        return session_id or str(uuid.uuid4())
+
+    raise RuntimeError("v3 IC deliberation engine does not expose run_ic_pass")
+
+
 class _TriggerCoordinator:
     """Thread-safe coordinator preventing overlapping on-demand council runs."""
 
@@ -221,9 +291,16 @@ class _TriggerCoordinator:
         self,
         store: CouncilStore,
         trigger_fn: Callable[..., Any] | None = None,
+        *,
+        conflict_message: str = "A council session is already running",
+        error_message: str = "Council session execution failed",
+        thread_name_prefix: str = "council-trigger",
     ) -> None:
         self._store = store
         self._trigger_fn = trigger_fn or _default_trigger_session
+        self._conflict_message = conflict_message
+        self._error_message = error_message
+        self._thread_name_prefix = thread_name_prefix
         self._lock = threading.Lock()
         self._running = False
         self._active_session_id: str | None = None
@@ -260,7 +337,7 @@ class _TriggerCoordinator:
         with self._lock:
             if self._running:
                 return False, {
-                    "error": "A council session is already running",
+                    "error": self._conflict_message,
                     "status": "running",
                     "session_id": self._active_session_id,
                 }
@@ -293,8 +370,8 @@ class _TriggerCoordinator:
                     ):
                         resolved_sid = getattr(outcome, "session_id")
                 except Exception:
-                    logger.exception("Background council trigger failed (session_id=%s)", session_id)
-                    error_msg = "Council session execution failed"
+                    logger.exception("Background trigger failed (session_id=%s)", session_id)
+                    error_msg = self._error_message
                 finally:
                     with self._lock:
                         self._running = False
@@ -304,7 +381,7 @@ class _TriggerCoordinator:
 
             thread = threading.Thread(
                 target=_runner,
-                name=f"council-trigger-{session_id[:8]}",
+                name=f"{self._thread_name_prefix}-{session_id[:8]}",
                 daemon=True,
             )
             self._active_thread = thread
@@ -328,7 +405,7 @@ class _TriggerCoordinator:
 
 
 class CouncilWebServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer holding shared CouncilStore and trigger coordinator."""
+    """ThreadingHTTPServer holding shared CouncilStore and trigger coordinators."""
 
     allow_reuse_address = True
     daemon_threads = True
@@ -339,10 +416,18 @@ class CouncilWebServer(ThreadingHTTPServer):
         store: CouncilStore,
         *,
         trigger_fn: Callable[..., Any] | None = None,
+        ic_trigger_fn: Callable[..., Any] | None = None,
         static_dir: Path | None = None,
     ) -> None:
         self.store = store
         self.trigger_coordinator = _TriggerCoordinator(store=store, trigger_fn=trigger_fn)
+        self.ic_trigger_coordinator = _TriggerCoordinator(
+            store=store,
+            trigger_fn=ic_trigger_fn or _default_trigger_ic_pass,
+            conflict_message="An IC pass is already running",
+            error_message="IC pass execution failed",
+            thread_name_prefix="ic-trigger",
+        )
         self.static_dir = static_dir or STATIC_DIR
         super().__init__(server_address, CouncilRequestHandler)
 
@@ -473,6 +558,22 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                 self._handle_session_detail(session_id)
                 return
 
+            if path == "/api/threads":
+                self._handle_list_threads(parsed.query)
+                return
+
+            if path.startswith("/api/threads/"):
+                raw_id = path[len("/api/threads/") :]
+                if "/" in raw_id or not raw_id:
+                    self._send_error_json(HTTPStatus.NOT_FOUND, "Not found")
+                    return
+                thread_id = unquote(raw_id).strip()
+                if not thread_id or "/" in thread_id or "\x00" in thread_id:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid thread_id")
+                    return
+                self._handle_thread_detail(thread_id)
+                return
+
             self._send_error_json(HTTPStatus.NOT_FOUND, "Not found")
         except Exception:
             logger.exception("Unhandled error during GET %s", self.path)
@@ -485,6 +586,22 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/sessions/trigger":
                 self._handle_trigger_session()
+                return
+
+            if path == "/api/threads/trigger":
+                self._handle_trigger_threads()
+                return
+
+            if path.startswith("/api/threads/") and path.endswith("/challenge"):
+                raw_id = path[len("/api/threads/") : -len("/challenge")]
+                if "/" in raw_id or not raw_id:
+                    self._send_error_json(HTTPStatus.NOT_FOUND, "Not found")
+                    return
+                thread_id = unquote(raw_id).strip()
+                if not thread_id or "/" in thread_id or "\x00" in thread_id:
+                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid thread_id")
+                    return
+                self._handle_thread_challenge(thread_id)
                 return
 
             self._send_error_json(HTTPStatus.NOT_FOUND, "Not found")
@@ -589,7 +706,12 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.OK, _enrich_session_detail(detail))
 
-    def _handle_trigger_session(self) -> None:
+    def _read_json_body(self, *, required: bool = False) -> dict[str, Any] | None:
+        """Read and validate a bounded JSON object request body.
+
+        Sends the appropriate HTTP error response and returns ``None`` if
+        validation fails.
+        """
         raw_len = self.headers.get("Content-Length")
         transfer_encoding = self.headers.get("Transfer-Encoding")
         if raw_len is None and transfer_encoding is not None and transfer_encoding.strip():
@@ -598,43 +720,58 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.LENGTH_REQUIRED,
                 "Content-Length header is required; Transfer-Encoding is not supported",
             )
-            return
+            return None
 
-        body_data: dict[str, Any] = {}
-        if raw_len is not None:
-            try:
-                content_length = int(raw_len)
-            except ValueError:
-                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
-                return
-            if content_length < 0:
-                self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
-                return
-            if content_length > MAX_REQUEST_BODY_BYTES:
-                self._send_error_json(
-                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    "Request body too large",
-                )
-                return
-            if content_length > 0:
-                raw_bytes = self.rfile.read(content_length)
-                try:
-                    parsed_body = json.loads(raw_bytes.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid JSON request body")
-                    return
-                if not isinstance(parsed_body, dict):
-                    self._send_error_json(
-                        HTTPStatus.BAD_REQUEST,
-                        "Request body must be a JSON object",
-                    )
-                    return
-                body_data = parsed_body
+        if raw_len is None:
+            if required:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Request body is required")
+                return None
+            return {}
 
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
+            return None
+        if content_length < 0:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
+            return None
+        if content_length > MAX_REQUEST_BODY_BYTES:
+            self.close_connection = True
+            self._send_error_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                "Request body too large",
+            )
+            return None
+        if content_length == 0:
+            if required:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, "Request body is required")
+                return None
+            return {}
+
+        raw_bytes = self.rfile.read(content_length)
+        try:
+            parsed_body = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid JSON request body")
+            return None
+        if not isinstance(parsed_body, dict):
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "Request body must be a JSON object",
+            )
+            return None
+        return parsed_body
+
+    def _parse_trigger_params(
+        self,
+        body_data: Mapping[str, Any],
+    ) -> tuple[bool, str, str | None] | None:
+        """Validate common async trigger body parameters (dry_run, trigger_source, run_date)."""
         dry_run = body_data.get("dry_run", True)
         if not isinstance(dry_run, bool):
             self._send_error_json(HTTPStatus.BAD_REQUEST, "'dry_run' must be a boolean")
-            return
+            return None
 
         trigger_source = body_data.get("trigger_source", "web_ui")
         if not isinstance(trigger_source, str) or not trigger_source.strip():
@@ -642,7 +779,7 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 "'trigger_source' must be a non-empty string",
             )
-            return
+            return None
         trigger_source = trigger_source.strip()
 
         run_date = body_data.get("run_date")
@@ -653,14 +790,14 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                     "'run_date' must be an ISO-8601 YYYY-MM-DD string",
                 )
-                return
+                return None
             cleaned_run_date = run_date.strip()
             if len(cleaned_run_date) != 10 or not _ISO_DATE_RE.fullmatch(cleaned_run_date):
                 self._send_error_json(
                     HTTPStatus.BAD_REQUEST,
                     "'run_date' must be an ISO-8601 YYYY-MM-DD string",
                 )
-                return
+                return None
             try:
                 date.fromisoformat(cleaned_run_date)
             except ValueError:
@@ -668,7 +805,18 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                     HTTPStatus.BAD_REQUEST,
                     "'run_date' must be a valid ISO-8601 YYYY-MM-DD date",
                 )
-                return
+                return None
+
+        return dry_run, trigger_source, cleaned_run_date
+
+    def _handle_trigger_session(self) -> None:
+        body_data = self._read_json_body(required=False)
+        if body_data is None:
+            return
+        params = self._parse_trigger_params(body_data)
+        if params is None:
+            return
+        dry_run, trigger_source, cleaned_run_date = params
 
         accepted, payload = self.server.trigger_coordinator.start_async(
             dry_run=dry_run,
@@ -678,6 +826,194 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
         status = HTTPStatus.ACCEPTED if accepted else HTTPStatus.CONFLICT
         self._send_json(status, payload)
 
+    # ------------------------------------------------------------------
+    # v3 Investment Committee Thread route handlers
+    # ------------------------------------------------------------------
+
+    def _handle_list_threads(self, query_string: str) -> None:
+        qs = parse_qs(query_string, keep_blank_values=False)
+        limit = DEFAULT_THREADS_LIMIT
+        if "limit" in qs and qs["limit"]:
+            raw_limit = qs["limit"][0].strip()
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    "Query parameter 'limit' must be an integer",
+                )
+                return
+            if limit < 1 or limit > MAX_THREADS_LIMIT:
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    f"Query parameter 'limit' must be between 1 and {MAX_THREADS_LIMIT}",
+                )
+                return
+
+        status_filter: str | None = None
+        if "status" in qs and qs["status"]:
+            raw_status = qs["status"][0].strip().upper()
+            if raw_status not in THREAD_STATUSES:
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    f"Query parameter 'status' must be one of {sorted(THREAD_STATUSES)}",
+                )
+                return
+            status_filter = raw_status
+
+        symbol_filter: str | None = None
+        if "symbol" in qs and qs["symbol"]:
+            cleaned_symbol = qs["symbol"][0].strip().upper()
+            if cleaned_symbol:
+                symbol_filter = cleaned_symbol
+
+        threads = self.server.store.list_threads(
+            status=status_filter,
+            limit=limit,
+            symbol=symbol_filter,
+        )
+        trigger_status = self.server.ic_trigger_coordinator.status_snapshot()
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "threads": threads,
+                "count": len(threads),
+                "limit": limit,
+                "trigger": trigger_status,
+            },
+        )
+
+    def _handle_thread_detail(self, thread_id: str) -> None:
+        detail = self.server.store.get_thread_detail(thread_id)
+        if detail is None:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Thread not found")
+            return
+        self._send_json(HTTPStatus.OK, _format_thread_detail(detail))
+
+    def _handle_trigger_threads(self) -> None:
+        body_data = self._read_json_body(required=False)
+        if body_data is None:
+            return
+        params = self._parse_trigger_params(body_data)
+        if params is None:
+            return
+        dry_run, trigger_source, cleaned_run_date = params
+
+        accepted, payload = self.server.ic_trigger_coordinator.start_async(
+            dry_run=dry_run,
+            trigger_source=trigger_source,
+            run_date=cleaned_run_date,
+        )
+        status = HTTPStatus.ACCEPTED if accepted else HTTPStatus.CONFLICT
+        self._send_json(status, payload)
+
+    def _handle_thread_challenge(self, thread_id: str) -> None:
+        body_data = self._read_json_body(required=True)
+        if body_data is None:
+            return
+
+        raw_action = body_data.get("action")
+        if not isinstance(raw_action, str) or not raw_action.strip():
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "'action' must be 'comment' or 'veto'",
+            )
+            return
+        action = raw_action.strip().lower()
+        if action not in VALID_CHALLENGE_ACTIONS:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "'action' must be 'comment' or 'veto'",
+            )
+            return
+
+        raw_body = body_data.get("body")
+        if not isinstance(raw_body, str) or not raw_body.strip():
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "'body' must be a non-empty string",
+            )
+            return
+        body_text = raw_body.strip()
+        if len(body_text) > MAX_CHALLENGE_BODY_CHARS:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                f"'body' must be at most {MAX_CHALLENGE_BODY_CHARS} characters",
+            )
+            return
+
+        raw_author = body_data.get("author", "CIO")
+        if not isinstance(raw_author, str) or not raw_author.strip():
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                "'author' must be a non-empty string",
+            )
+            return
+        author = raw_author.strip()
+        if len(author) > MAX_CHALLENGE_AUTHOR_CHARS:
+            self._send_error_json(
+                HTTPStatus.BAD_REQUEST,
+                f"'author' must be at most {MAX_CHALLENGE_AUTHOR_CHARS} characters",
+            )
+            return
+
+        thread = self.server.store.get_thread_detail(thread_id)
+        if thread is None:
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Thread not found")
+            return
+
+        verdict = "CIO_VETO" if action == "veto" else "CIO_COMMENT"
+        round_num = max(1, int(thread.get("current_round") or 1))
+        revision_id = thread.get("latest_revision_id")
+
+        reply_id = self.server.store.save_thread_reply(
+            thread_id=thread_id,
+            round_num=round_num,
+            desk_id=author,
+            verdict=verdict,
+            revision_id=revision_id,
+            rationale=body_text,
+        )
+
+        if action == "veto":
+            existing_audit = thread.get("policy_audit")
+            if isinstance(existing_audit, dict):
+                updated_audit: dict[str, Any] = dict(existing_audit)
+            elif existing_audit is None:
+                updated_audit = {}
+            else:
+                updated_audit = {"prior_policy_audit": existing_audit}
+            updated_audit["allowed"] = False
+            updated_audit["cio_veto"] = {
+                "vetoed": True,
+                "author": author,
+                "reason": body_text,
+                "reply_id": reply_id,
+                "round_num": round_num,
+                "revision_id": revision_id,
+                "vetoed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self.server.store.update_thread_status(
+                thread_id=thread_id,
+                status="KILLED",
+                policy_audit=updated_audit,
+            )
+
+        updated = self.server.store.get_thread_detail(thread_id)
+        formatted = _format_thread_detail(updated) if updated is not None else None
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "thread_id": thread_id,
+                "action": action,
+                "verdict": verdict,
+                "reply_id": reply_id,
+                "status": formatted["status"] if formatted is not None else thread["status"],
+                "thread": formatted,
+            },
+        )
+
 
 def create_server(
     *,
@@ -686,6 +1022,7 @@ def create_server(
     store: CouncilStore | None = None,
     db_url: str | None = None,
     trigger_fn: Callable[..., Any] | None = None,
+    ic_trigger_fn: Callable[..., Any] | None = None,
     static_dir: Path | None = None,
     init_schema: bool = True,
 ) -> CouncilWebServer:
@@ -712,6 +1049,7 @@ def create_server(
         (resolved_host, resolved_port),
         store=resolved_store,
         trigger_fn=trigger_fn,
+        ic_trigger_fn=ic_trigger_fn,
         static_dir=static_dir,
     )
 
