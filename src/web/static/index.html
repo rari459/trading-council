@@ -579,6 +579,9 @@
         selectedSessionId: null,
         selectedDetail: null,
         triggerRunning: false,
+        lastTriggerError: null,
+        lastTriggerSessionId: null,
+        polling: false,
         pollTimer: null,
       };
 
@@ -1150,6 +1153,8 @@
         state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
         if (data.trigger) {
           state.triggerRunning = Boolean(data.trigger.running);
+          state.lastTriggerError = data.trigger.last_error || null;
+          state.lastTriggerSessionId = data.trigger.last_session_id || null;
         }
         renderSessionList();
 
@@ -1164,26 +1169,50 @@
       }
 
       function stopPolling() {
+        state.polling = false;
         if (state.pollTimer !== null) {
-          clearInterval(state.pollTimer);
+          clearTimeout(state.pollTimer);
           state.pollTimer = null;
         }
       }
 
-      function startPolling() {
-        stopPolling();
-        state.pollTimer = setInterval(async () => {
+      function scheduleNextPoll() {
+        if (!state.polling) return;
+        state.pollTimer = setTimeout(async () => {
+          state.pollTimer = null;
+          if (!state.polling) return;
           await refreshHealth();
           await loadSessions(true);
+          if (!state.polling) return;
           if (!state.triggerRunning) {
             stopPolling();
-            showBanner("ok", "Council session completed and board refreshed.");
+            if (state.lastTriggerError) {
+              showBanner("bad", state.lastTriggerError);
+            } else {
+              if (
+                state.lastTriggerSessionId &&
+                state.sessions.some((s) => s.id === state.lastTriggerSessionId) &&
+                state.selectedSessionId !== state.lastTriggerSessionId
+              ) {
+                await selectSession(state.lastTriggerSessionId);
+              }
+              showBanner("ok", "Council session completed and board refreshed.");
+            }
+            return;
           }
+          scheduleNextPoll();
         }, 2000);
+      }
+
+      function startPolling() {
+        stopPolling();
+        state.polling = true;
+        scheduleNextPoll();
       }
 
       async function triggerSession() {
         els.triggerBtn.disabled = true;
+        state.lastTriggerError = null;
         showBanner("info", "Starting on-demand council session (dry run)...");
         const { ok, status, data } = await apiFetch("/api/sessions/trigger", {
           method: "POST",
@@ -1227,7 +1256,13 @@
 
       // Boot
       initTheme();
-      refreshHealth().then(() => loadSessions(true));
+      refreshHealth().then(async () => {
+        await loadSessions(true);
+        if (state.triggerRunning) {
+          showBanner("info", "Council session running. Live polling active...");
+          startPolling();
+        }
+      });
     })();
   </script>
 </body>

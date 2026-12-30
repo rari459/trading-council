@@ -5,8 +5,8 @@ dependencies and zero ``neuros`` imports.
 
 Endpoints
 ---------
-- ``GET /`` -> Serves ``src/web/static/index.html``
-- ``GET /health`` -> ``{"ok": true, "sessions_count": <int>, "trigger_running": <bool>}``
+- ``GET /`` / ``HEAD /`` -> Serves ``src/web/static/index.html``
+- ``GET /health`` / ``HEAD /health`` -> ``{"ok": true, "sessions_count": <int>, "trigger_running": <bool>}``
 - ``GET /api/sessions?limit=20`` -> Recent council sessions with summary counts
 - ``GET /api/sessions/<session_id>`` -> Full 3-round session detail
 - ``POST /api/sessions/trigger`` -> Async on-demand session trigger (202 / 409)
@@ -18,11 +18,11 @@ import argparse
 import inspect
 import json
 import logging
-import math
 import os
+import re
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +30,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
 
 from src.council_store import CouncilStore
+from src.deliberation.engine import required_consensus_approvals
 
 logger = logging.getLogger(__name__)
 
@@ -40,20 +41,18 @@ MAX_SESSIONS_LIMIT = 200
 MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KiB
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_HTML_PATH = STATIC_DIR / "index.html"
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _CSP_HEADER = (
     "default-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
-    "connect-src 'self'"
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
 )
-
-
-def _required_approvals(total: int) -> int:
-    if total < 1:
-        return 1
-    return math.ceil(total * 2 / 3)
 
 
 def _verdict_consensus_passed(verdict: Mapping[str, Any] | None) -> tuple[bool, int | None]:
@@ -63,8 +62,14 @@ def _verdict_consensus_passed(verdict: Mapping[str, Any] | None) -> tuple[bool, 
 
     approvals = verdict.get("consensus_approvals")
     total = verdict.get("consensus_total")
-    if isinstance(approvals, int) and isinstance(total, int) and total > 0:
-        req = _required_approvals(total)
+    if (
+        isinstance(approvals, int)
+        and not isinstance(approvals, bool)
+        and isinstance(total, int)
+        and not isinstance(total, bool)
+        and total > 0
+    ):
+        req = required_consensus_approvals(total)
         return approvals >= req, req
 
     violations = verdict.get("violations")
@@ -347,25 +352,49 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
         if is_html:
             self.send_header("Content-Security-Policy", _CSP_HEADER)
 
-    def _send_json(self, status: int, payload: Mapping[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: Mapping[str, Any],
+        *,
+        head_only: bool = False,
+    ) -> None:
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self._send_security_headers(is_html=False)
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
-    def _send_error_json(self, status: int, message: str) -> None:
-        self._send_json(status, {"error": message})
+    def _send_error_json(
+        self,
+        status: int,
+        message: str,
+        *,
+        head_only: bool = False,
+    ) -> None:
+        self._send_json(status, {"error": message}, head_only=head_only)
 
-    def _send_html(self, status: int, html_bytes: bytes) -> None:
+    def _send_html(
+        self,
+        status: int,
+        html_bytes: bytes,
+        *,
+        head_only: bool = False,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(html_bytes)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self._send_security_headers(is_html=True)
         self.end_headers()
-        self.wfile.write(html_bytes)
+        if not head_only:
+            self.wfile.write(html_bytes)
 
     def _count_sessions(self) -> int:
         if hasattr(self.server.store, "count_sessions"):
@@ -376,6 +405,28 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # HTTP method dispatch
     # ------------------------------------------------------------------
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        try:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            if path in ("/", "/index.html"):
+                self._handle_index(head_only=True)
+                return
+
+            if path == "/health":
+                self._handle_health(head_only=True)
+                return
+
+            self._send_error_json(HTTPStatus.NOT_FOUND, "Not found", head_only=True)
+        except Exception:
+            logger.exception("Unhandled error during HEAD %s", self.path)
+            self._send_error_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "Internal server error",
+                head_only=True,
+            )
 
     def do_GET(self) -> None:  # noqa: N802
         try:
@@ -438,14 +489,14 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
     # Route handlers
     # ------------------------------------------------------------------
 
-    def _handle_index(self) -> None:
+    def _handle_index(self, *, head_only: bool = False) -> None:
         index_path = self.server.static_dir / "index.html"
         if not index_path.is_file():
-            self._send_error_json(HTTPStatus.NOT_FOUND, "UI asset not found")
+            self._send_error_json(HTTPStatus.NOT_FOUND, "UI asset not found", head_only=head_only)
             return
-        self._send_html(HTTPStatus.OK, index_path.read_bytes())
+        self._send_html(HTTPStatus.OK, index_path.read_bytes(), head_only=head_only)
 
-    def _handle_health(self) -> None:
+    def _handle_health(self, *, head_only: bool = False) -> None:
         count = self._count_sessions()
         trigger_status = self.server.trigger_coordinator.status_snapshot()
         self._send_json(
@@ -455,6 +506,7 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                 "sessions_count": count,
                 "trigger_running": trigger_status["running"],
             },
+            head_only=head_only,
         )
 
     def _handle_list_sessions(self, query_string: str) -> None:
@@ -523,6 +575,15 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_trigger_session(self) -> None:
         raw_len = self.headers.get("Content-Length")
+        transfer_encoding = self.headers.get("Transfer-Encoding")
+        if raw_len is None and transfer_encoding is not None and transfer_encoding.strip():
+            self.close_connection = True
+            self._send_error_json(
+                HTTPStatus.LENGTH_REQUIRED,
+                "Content-Length header is required; Transfer-Encoding is not supported",
+            )
+            return
+
         body_data: dict[str, Any] = {}
         if raw_len is not None:
             try:
@@ -569,14 +630,34 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
         trigger_source = trigger_source.strip()
 
         run_date = body_data.get("run_date")
-        if run_date is not None and (not isinstance(run_date, str) or not run_date.strip()):
-            self._send_error_json(HTTPStatus.BAD_REQUEST, "'run_date' must be a non-empty string")
-            return
+        cleaned_run_date: str | None = None
+        if run_date is not None:
+            if not isinstance(run_date, str) or not run_date.strip():
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    "'run_date' must be an ISO-8601 YYYY-MM-DD string",
+                )
+                return
+            cleaned_run_date = run_date.strip()
+            if len(cleaned_run_date) != 10 or not _ISO_DATE_RE.fullmatch(cleaned_run_date):
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    "'run_date' must be an ISO-8601 YYYY-MM-DD string",
+                )
+                return
+            try:
+                date.fromisoformat(cleaned_run_date)
+            except ValueError:
+                self._send_error_json(
+                    HTTPStatus.BAD_REQUEST,
+                    "'run_date' must be a valid ISO-8601 YYYY-MM-DD date",
+                )
+                return
 
         accepted, payload = self.server.trigger_coordinator.start_async(
             dry_run=dry_run,
             trigger_source=trigger_source,
-            run_date=run_date.strip() if isinstance(run_date, str) else None,
+            run_date=cleaned_run_date,
         )
         status = HTTPStatus.ACCEPTED if accepted else HTTPStatus.CONFLICT
         self._send_json(status, payload)

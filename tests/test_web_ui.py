@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import urllib.error
@@ -12,7 +13,7 @@ from typing import Any, Callable, Iterator
 import pytest
 
 from src.council_store import CouncilStore
-from src.web.server import CouncilWebServer, create_server
+from src.web.server import CouncilWebServer, _verdict_consensus_passed, create_server
 
 
 def _http_request(
@@ -448,3 +449,132 @@ def test_error_handling_and_no_stack_trace_leaks() -> None:
         assert status == 500
         assert err == {"error": "Internal server error"}
     store.close()
+
+
+def test_head_requests_and_tightened_csp(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'head.db'}")
+    with _running_server(store) as (_server, base_url):
+        # HEAD /health -> 200 with headers and empty body
+        status, headers, raw = _http_request(base_url, "/health", method="HEAD")
+        assert status == 200
+        assert raw == b""
+        assert "application/json" in headers.get("Content-Type", "")
+        assert int(headers.get("Content-Length", "0")) > 0
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert headers.get("X-Frame-Options") == "DENY"
+
+        # HEAD / -> 200 with HTML headers, tightened CSP, and empty body
+        status, headers, raw = _http_request(base_url, "/", method="HEAD")
+        assert status == 200
+        assert raw == b""
+        assert "text/html" in headers.get("Content-Type", "")
+        assert int(headers.get("Content-Length", "0")) > 0
+        csp = headers.get("Content-Security-Policy", "")
+        assert "frame-ancestors 'none'" in csp
+        assert "base-uri 'self'" in csp
+        assert "form-action 'self'" in csp
+
+        # HEAD on unknown path -> 404 with empty body
+        status, _headers, raw = _http_request(base_url, "/api/does-not-exist", method="HEAD")
+        assert status == 404
+        assert raw == b""
+
+        # GET / includes tightened CSP and chained setTimeout polling (no setInterval)
+        status, headers, raw_html = _http_request(base_url, "/", method="GET")
+        assert status == 200
+        csp = headers.get("Content-Security-Policy", "")
+        assert "frame-ancestors 'none'" in csp
+        assert "base-uri 'self'" in csp
+        assert "form-action 'self'" in csp
+        html = raw_html.decode("utf-8")
+        assert "setInterval(" not in html
+        assert "setTimeout(" in html
+        assert "last_error" in html
+        assert "last_session_id" in html
+    store.close()
+
+
+def test_trigger_strict_run_date_and_chunked_rejection() -> None:
+    store = CouncilStore(dsn=":memory:")
+    captured_dates: list[str | None] = []
+
+    def capture_trigger(run_date: str | None = None, session_id: str | None = None) -> str:
+        captured_dates.append(run_date)
+        return session_id or "sess-date-ok"
+
+    with _running_server(store, trigger_fn=capture_trigger) as (server, base_url):
+        # Malformed run_date values -> 400 Bad Request
+        for bad_date in (
+            "",
+            "   ",
+            "2026-1-1",
+            "20260101",
+            "2026-13-01",
+            "2026-02-30",
+            "2026-W01-1",
+            "not-a-date",
+            12345,
+        ):
+            status, err = _http_json(
+                base_url,
+                "/api/sessions/trigger",
+                method="POST",
+                payload={"run_date": bad_date},
+            )
+            assert status == 400, f"Expected 400 for run_date={bad_date!r}, got {status}"
+            assert "error" in err
+
+        # Valid strict ISO run_date -> 202 Accepted
+        status, accepted = _http_json(
+            base_url,
+            "/api/sessions/trigger",
+            method="POST",
+            payload={"run_date": "2026-12-30"},
+        )
+        assert status == 202
+        assert accepted["accepted"] is True
+        assert server.trigger_coordinator.wait_for_idle(timeout=5.0)
+        assert captured_dates == ["2026-12-30"]
+
+        # Transfer-Encoding: chunked without Content-Length -> 411 Length Required
+        host, port = server.server_address[:2]
+        conn = http.client.HTTPConnection(host, port, timeout=5)
+        try:
+            conn.putrequest("POST", "/api/sessions/trigger")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Transfer-Encoding", "chunked")
+            conn.endheaders()
+            chunk = b'{"dry_run": true}'
+            conn.send(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n0\r\n\r\n")
+            resp = conn.getresponse()
+            raw = resp.read()
+            assert resp.status == 411
+            payload = json.loads(raw.decode("utf-8"))
+            assert "error" in payload
+        finally:
+            conn.close()
+    store.close()
+
+
+def test_verdict_consensus_passed_rejects_bools() -> None:
+    # bool is a subclass of int in Python; must not be treated as valid approval counts
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": True, "consensus_total": True, "allowed": False}
+    ) == (False, None)
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": True, "consensus_total": 3, "allowed": False}
+    ) == (False, None)
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": 2, "consensus_total": True, "allowed": False}
+    ) == (False, None)
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": False, "consensus_total": False, "allowed": False}
+    ) == (False, None)
+
+    # Canonical integer counts use required_consensus_approvals (>= 2/3)
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": 2, "consensus_total": 3, "allowed": True}
+    ) == (True, 2)
+    assert _verdict_consensus_passed(
+        {"consensus_approvals": 1, "consensus_total": 3, "allowed": False}
+    ) == (False, 2)
