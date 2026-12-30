@@ -578,3 +578,60 @@ def test_verdict_consensus_passed_rejects_bools() -> None:
     assert _verdict_consensus_passed(
         {"consensus_approvals": 1, "consensus_total": 3, "allowed": False}
     ) == (False, 2)
+
+
+def test_v3_ic_board_ui_csp_zero_cdn_and_hooks(tmp_path) -> None:
+    """Verify upgraded index.html serves v3 IC Board UI with tightened CSP and safe DOM rendering."""
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'v3_ui.db'}")
+    with _running_server(store) as (_server, base_url):
+        status, headers, raw_html = _http_request(base_url, "/", method="GET")
+        assert status == 200
+        assert "text/html" in headers.get("Content-Type", "")
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert headers.get("X-Frame-Options") == "DENY"
+        assert headers.get("Referrer-Policy") == "no-referrer"
+
+        csp = headers.get("Content-Security-Policy", "")
+        assert "default-src 'self'" in csp
+        assert "frame-ancestors 'none'" in csp
+        assert "base-uri 'self'" in csp
+        assert "form-action 'self'" in csp
+        assert "connect-src 'self'" in csp
+
+        html = raw_html.decode("utf-8")
+
+        # Zero external CDN links or external script/stylesheet URLs
+        assert "https://" not in html
+        assert "http://" not in html
+
+        # Safe DOM rendering & chained polling (no unsafe HTML injection or setInterval)
+        assert ".innerHTML" not in html
+        assert ".outerHTML" not in html
+        assert "insertAdjacentHTML" not in html
+        assert "setInterval(" not in html
+        assert "setTimeout(" in html
+
+        # Tab toggle preserving legacy v2 sessions alongside v3 IC Research Threads
+        assert "IC Research Threads" in html
+        assert "Legacy Sessions" in html
+
+        # v3 Thread Feed filter pills & Trigger IC Run button
+        for status_pill in ("ALL", "OPEN", "IN_REVISION", "CONSENSUS_APPROVED", "EXECUTED", "KILLED"):
+            assert f'"{status_pill}"' in html
+        assert "Trigger IC Run" in html
+
+        # v3 IC Threads API hooks
+        assert "/api/threads" in html
+        assert "/api/threads/trigger" in html
+        assert "/challenge" in html
+
+        # Thread detail timeline, failover/provider badges, governance cards & CIO Action Bar
+        assert "changes_summary" in html
+        assert "failover_from" in html
+        assert "physical_provider" in html
+        assert "Final IC Vote Summary" in html
+        assert "PolicyEngine Audit" in html
+        assert "Execution Receipt" in html
+        assert "Veto & Kill Thread" in html
+        assert "Post CIO Comment" in html
+    store.close()

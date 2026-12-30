@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Trading Council v2 — Discussion Board</title>
+  <title>Trading Council v3 — Investment Committee Discussion Board</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -17,12 +17,16 @@
       --accent-hover: #3b7bff;
       --ok: #22c55e;
       --ok-bg: rgba(34, 197, 94, 0.14);
+      --exec: #10b981;
+      --exec-bg: rgba(16, 185, 129, 0.18);
       --warn: #f59e0b;
       --warn-bg: rgba(245, 158, 11, 0.16);
       --bad: #ef4444;
       --bad-bg: rgba(239, 68, 68, 0.15);
       --info: #38bdf8;
       --info-bg: rgba(56, 189, 248, 0.15);
+      --purple: #a78bfa;
+      --purple-bg: rgba(167, 139, 250, 0.16);
       --gemini: #60a5fa;
       --codex: #34d399;
       --claude: #f59e0b;
@@ -45,12 +49,16 @@
       --accent-hover: #1d4ed8;
       --ok: #15803d;
       --ok-bg: rgba(21, 128, 61, 0.12);
+      --exec: #047857;
+      --exec-bg: rgba(4, 120, 87, 0.14);
       --warn: #b45309;
       --warn-bg: rgba(180, 83, 9, 0.12);
       --bad: #b91c1c;
       --bad-bg: rgba(185, 28, 28, 0.12);
       --info: #0369a1;
       --info-bg: rgba(3, 105, 161, 0.12);
+      --purple: #6d28d9;
+      --purple-bg: rgba(109, 40, 217, 0.12);
       --gemini: #2563eb;
       --codex: #059669;
       --claude: #d97706;
@@ -80,12 +88,13 @@
       padding: 12px 18px;
       background: var(--bg-elev);
       border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
     }
 
     .brand-group {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       min-width: 0;
     }
 
@@ -102,6 +111,38 @@
       font-size: 0.78rem;
       color: var(--text-muted);
       display: inline-block;
+    }
+
+    /* Mode Tabs */
+    .tab-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .tab-btn:hover:not(:disabled) {
+      color: var(--text);
+      border-color: transparent;
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      color: #ffffff;
     }
 
     .topbar-actions {
@@ -145,6 +186,19 @@
       border-color: var(--accent-hover);
     }
 
+    .btn-danger {
+      background: var(--bad);
+      border-color: var(--bad);
+      color: #ffffff;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      opacity: 0.9;
+      border-color: var(--bad);
+    }
+
+    .hidden { display: none !important; }
+
     .menu-btn {
       display: none;
       padding: 7px 10px;
@@ -154,8 +208,8 @@
     /* Layout */
     .layout {
       display: grid;
-      grid-template-columns: 320px minmax(0, 1fr);
-      min-height: calc(100vh - 59px);
+      grid-template-columns: 350px minmax(0, 1fr);
+      min-height: calc(100vh - 61px);
     }
 
     .sidebar {
@@ -163,9 +217,9 @@
       background: var(--bg-elev);
       display: flex;
       flex-direction: column;
-      max-height: calc(100vh - 59px);
+      max-height: calc(100vh - 61px);
       position: sticky;
-      top: 59px;
+      top: 61px;
     }
 
     .sidebar-header {
@@ -185,12 +239,41 @@
       color: var(--text-muted);
     }
 
+    /* Filter Pills */
+    .filter-bar {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      background: var(--bg-elev);
+    }
+
+    .filter-pill {
+      padding: 4px 9px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+    }
+
+    .filter-pill.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
     .session-list {
       overflow-y: auto;
       padding: 10px;
       display: flex;
       flex-direction: column;
       gap: 8px;
+      flex: 1;
     }
 
     .session-item {
@@ -223,6 +306,13 @@
       font-size: 0.9rem;
     }
 
+    .thread-title {
+      font-weight: 600;
+      font-size: 0.88rem;
+      line-height: 1.35;
+      color: var(--text);
+    }
+
     .session-meta {
       font-size: 0.76rem;
       color: var(--text-muted);
@@ -249,16 +339,24 @@
       text-transform: uppercase;
       background: var(--bg-subtle);
       color: var(--text-muted);
+      white-space: nowrap;
     }
 
     .pill-ok { background: var(--ok-bg); color: var(--ok); }
+    .pill-exec { background: var(--exec-bg); color: var(--exec); }
     .pill-warn { background: var(--warn-bg); color: var(--warn); }
     .pill-bad { background: var(--bad-bg); color: var(--bad); }
     .pill-info { background: var(--info-bg); color: var(--info); }
+    .pill-purple { background: var(--purple-bg); color: var(--purple); }
+    .pill-gemini { background: rgba(96, 165, 250, 0.16); color: var(--gemini); }
+    .pill-codex { background: rgba(52, 211, 153, 0.16); color: var(--codex); }
+    .pill-claude { background: rgba(245, 158, 11, 0.16); color: var(--claude); }
 
     .agent-gemini { border-left: 4px solid var(--gemini); }
     .agent-codex { border-left: 4px solid var(--codex); }
     .agent-claude { border-left: 4px solid var(--claude); }
+    .border-cio { border-left: 4px solid var(--purple); }
+    .border-veto { border-left: 4px solid var(--bad); }
 
     /* Main content */
     .main {
@@ -296,6 +394,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
     }
 
     .card {
@@ -326,6 +425,13 @@
       color: var(--text-muted);
       font-family: var(--mono);
       word-break: break-all;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
     }
 
     .kpi-grid {
@@ -361,10 +467,17 @@
       gap: 14px;
     }
 
+    .two-col-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
     .pitch-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 8px;
     }
@@ -376,9 +489,45 @@
     }
 
     .thesis {
-      font-size: 0.88rem;
+      font-size: 0.9rem;
       margin: 8px 0 12px;
       white-space: pre-wrap;
+    }
+
+    .callout {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 0.85rem;
+      margin: 10px 0;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+
+    .callout-changes {
+      background: var(--info-bg);
+      border-color: var(--info);
+      color: var(--text);
+    }
+
+    .callout-bear {
+      background: var(--warn-bg);
+      border-color: var(--warn);
+      color: var(--text);
+    }
+
+    .callout-veto {
+      background: var(--bad-bg);
+      border-color: var(--bad);
+      color: var(--text);
+    }
+
+    .callout-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+      display: block;
     }
 
     .metrics-grid {
@@ -399,6 +548,23 @@
       font-size: 0.86rem;
       font-weight: 600;
       font-family: var(--mono);
+    }
+
+    /* Timeline */
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      position: relative;
+    }
+
+    .timeline-reply-wrap {
+      margin-left: 18px;
+      padding-left: 14px;
+      border-left: 2px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
 
     .critique-list {
@@ -453,6 +619,17 @@
       text-align: right;
     }
 
+    .gaps-list {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      color: var(--warn);
+      font-size: 0.84rem;
+    }
+
+    .gaps-list li {
+      margin-bottom: 3px;
+    }
+
     .violation-list {
       margin: 10px 0 0;
       padding-left: 18px;
@@ -468,6 +645,87 @@
       font-family: var(--mono);
       font-weight: 700;
       margin-right: 6px;
+    }
+
+    /* Citations */
+    .citation-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .citation-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      font-size: 0.82rem;
+    }
+
+    .citation-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .metric-chip {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    /* CIO Action Bar */
+    .cio-bar {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .cio-form-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+      align-items: center;
+    }
+
+    .input-field,
+    .textarea-field {
+      font-family: inherit;
+      font-size: 0.86rem;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+    }
+
+    .input-field {
+      width: 220px;
+      max-width: 100%;
+    }
+
+    .textarea-field {
+      width: 100%;
+      min-height: 76px;
+      resize: vertical;
+    }
+
+    .cio-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
     }
 
     details {
@@ -496,7 +754,7 @@
 
     .empty-state {
       text-align: center;
-      padding: 40px 20px;
+      padding: 36px 20px;
       color: var(--text-muted);
       border: 1px dashed var(--border);
       border-radius: var(--radius);
@@ -513,16 +771,17 @@
 
     .drawer-backdrop.open { display: block; }
 
-    @media (max-width: 860px) {
+    @media (max-width: 920px) {
       .menu-btn { display: inline-flex; align-items: center; }
       .brand-sub { display: none; }
       .layout { grid-template-columns: 1fr; }
+      .two-col-grid { grid-template-columns: 1fr; }
       .sidebar {
         position: fixed;
         top: 0;
         left: 0;
         bottom: 0;
-        width: min(320px, 86vw);
+        width: min(350px, 88vw);
         max-height: 100vh;
         z-index: 40;
         transform: translateX(-100%);
@@ -531,41 +790,48 @@
       .sidebar.open { transform: translateX(0); }
       .main { padding: 14px 14px 40px; }
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .timeline-reply-wrap { margin-left: 8px; padding-left: 10px; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand-group">
-      <button type="button" id="menuBtn" class="menu-btn" aria-label="Toggle sessions list">Sessions</button>
+      <button type="button" id="menuBtn" class="menu-btn" aria-label="Toggle feed drawer">Feed</button>
       <div>
         <div class="brand-title">Trading Council</div>
-        <span class="brand-sub">v2 Discussion Board · 3-Agent Deliberation</span>
+        <span class="brand-sub">v3 Investment Committee · Multi-Round Research Feed</span>
       </div>
+      <nav class="tab-group" role="tablist" aria-label="Board Views">
+        <button type="button" id="tabIcThreads" class="tab-btn active" role="tab" aria-selected="true">IC Research Threads</button>
+        <button type="button" id="tabLegacySessions" class="tab-btn" role="tab" aria-selected="false">Legacy Sessions</button>
+      </nav>
     </div>
     <div class="topbar-actions">
       <span id="healthPill" class="pill pill-info">Connecting...</span>
       <button type="button" id="themeBtn" aria-label="Toggle color theme">Light</button>
       <button type="button" id="refreshBtn">Refresh</button>
-      <button type="button" id="triggerBtn" class="btn-primary">Run Council Session</button>
+      <button type="button" id="triggerIcBtn" class="btn-primary">Trigger IC Run</button>
+      <button type="button" id="triggerBtn" class="btn-primary hidden">Run Council Session</button>
     </div>
   </header>
 
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
   <div class="layout">
-    <aside id="sidebar" class="sidebar" aria-label="Council Sessions">
+    <aside id="sidebar" class="sidebar" aria-label="Research Feed and Sessions">
       <div class="sidebar-header">
-        <span class="sidebar-title">Recent Sessions</span>
-        <span id="sessionCountBadge" class="pill">0</span>
+        <span id="sidebarTitle" class="sidebar-title">IC Research Threads</span>
+        <span id="feedCountBadge" class="pill">0</span>
       </div>
-      <div id="sessionList" class="session-list"></div>
+      <div id="threadFilterBar" class="filter-bar" role="group" aria-label="Filter threads by status"></div>
+      <div id="feedList" class="session-list"></div>
     </aside>
 
     <main class="main">
       <div id="statusBanner" class="banner" role="status" aria-live="polite"></div>
       <div id="detailRoot">
-        <div class="empty-state">Select a council session or click "Run Council Session" to begin.</div>
+        <div class="empty-state">Select an IC Research Thread or click "Trigger IC Run" to begin.</div>
       </div>
     </main>
   </div>
@@ -574,7 +840,28 @@
     (function () {
       "use strict";
 
+      const THREAD_FILTERS = [
+        "ALL",
+        "OPEN",
+        "IN_REVISION",
+        "CONSENSUS_APPROVED",
+        "EXECUTED",
+        "KILLED",
+      ];
+
       const state = {
+        activeTab: "threads", // "threads" | "sessions"
+        // v3 IC Threads state
+        threads: [],
+        threadFilter: "ALL",
+        selectedThreadId: null,
+        selectedThreadDetail: null,
+        icTriggerRunning: false,
+        lastIcTriggerError: null,
+        lastIcTriggerSessionId: null,
+        icPolling: false,
+        icPollTimer: null,
+        // v2 Legacy Sessions state
         sessions: [],
         selectedSessionId: null,
         selectedDetail: null,
@@ -589,12 +876,17 @@
         menuBtn: document.getElementById("menuBtn"),
         sidebar: document.getElementById("sidebar"),
         drawerBackdrop: document.getElementById("drawerBackdrop"),
+        tabIcThreads: document.getElementById("tabIcThreads"),
+        tabLegacySessions: document.getElementById("tabLegacySessions"),
         healthPill: document.getElementById("healthPill"),
         themeBtn: document.getElementById("themeBtn"),
         refreshBtn: document.getElementById("refreshBtn"),
+        triggerIcBtn: document.getElementById("triggerIcBtn"),
         triggerBtn: document.getElementById("triggerBtn"),
-        sessionCountBadge: document.getElementById("sessionCountBadge"),
-        sessionList: document.getElementById("sessionList"),
+        sidebarTitle: document.getElementById("sidebarTitle"),
+        feedCountBadge: document.getElementById("feedCountBadge"),
+        threadFilterBar: document.getElementById("threadFilterBar"),
+        feedList: document.getElementById("feedList"),
         statusBanner: document.getElementById("statusBanner"),
         detailRoot: document.getElementById("detailRoot"),
       };
@@ -609,6 +901,10 @@
               node.className = String(val);
             } else if (key === "text") {
               node.textContent = String(val);
+            } else if (key === "value" && ("value" in node)) {
+              node.value = String(val);
+            } else if (key === "disabled" && ("disabled" in node)) {
+              node.disabled = Boolean(val);
             } else if (key === "style" && typeof val === "object") {
               Object.assign(node.style, val);
             } else if (key.startsWith("on") && typeof val === "function") {
@@ -654,17 +950,55 @@
 
       function statusPillClass(status) {
         const s = String(status || "").toLowerCase();
-        if (s === "completed" || s === "placed" || s === "reviewed" || s === "approved" || s === "approve") return "pill pill-ok";
-        if (s === "running" || s === "partial" || s === "revise" || s === "pending") return "pill pill-warn";
-        if (s === "failed" || s === "rejected" || s === "reject" || s === "blocked" || s === "error") return "pill pill-bad";
+        if (s === "executed") return "pill pill-exec";
+        if (
+          s === "completed" ||
+          s === "placed" ||
+          s === "filled" ||
+          s === "reviewed" ||
+          s === "approved" ||
+          s === "approve" ||
+          s === "consensus_approved"
+        ) {
+          return "pill pill-ok";
+        }
+        if (
+          s === "running" ||
+          s === "partial" ||
+          s === "revise" ||
+          s === "in_revision" ||
+          s === "pending"
+        ) {
+          return "pill pill-warn";
+        }
+        if (
+          s === "failed" ||
+          s === "rejected" ||
+          s === "reject" ||
+          s === "blocked" ||
+          s === "killed" ||
+          s === "cio_veto" ||
+          s === "error"
+        ) {
+          return "pill pill-bad";
+        }
+        if (s === "cio_comment") return "pill pill-purple";
         return "pill pill-info";
+      }
+
+      function providerPillClass(provider) {
+        const p = String(provider || "").toLowerCase();
+        if (p.includes("gemini")) return "pill pill-gemini";
+        if (p.includes("codex") || p.includes("openai")) return "pill pill-codex";
+        if (p.includes("claude") || p.includes("anthropic")) return "pill pill-claude";
+        return "pill";
       }
 
       function agentBorderClass(agentName) {
         const a = String(agentName || "").toLowerCase();
-        if (a === "gemini") return "agent-gemini";
-        if (a === "codex") return "agent-codex";
-        if (a === "claude") return "agent-claude";
+        if (a.includes("gemini")) return "agent-gemini";
+        if (a.includes("codex")) return "agent-codex";
+        if (a.includes("claude")) return "agent-claude";
         return "";
       }
 
@@ -715,17 +1049,29 @@
         return { ok: resp.ok, status: resp.status, data };
       }
 
+      function syncTriggerButtons() {
+        els.triggerIcBtn.disabled = state.icTriggerRunning;
+        els.triggerIcBtn.textContent = state.icTriggerRunning ? "IC Run Active..." : "Trigger IC Run";
+        els.triggerBtn.disabled = state.triggerRunning;
+        els.triggerBtn.textContent = state.triggerRunning ? "Session Running..." : "Run Council Session";
+      }
+
       async function refreshHealth() {
         try {
           const { ok, data } = await apiFetch("/health");
           if (ok && data && data.ok) {
             state.triggerRunning = Boolean(data.trigger_running);
-            els.healthPill.className = state.triggerRunning ? "pill pill-warn" : "pill pill-ok";
-            els.healthPill.textContent = state.triggerRunning
-              ? "Running Session..."
-              : "Healthy · " + data.sessions_count + " sessions";
-            els.triggerBtn.disabled = state.triggerRunning;
-            els.triggerBtn.textContent = state.triggerRunning ? "Session Running..." : "Run Council Session";
+            const anyRunning = state.triggerRunning || state.icTriggerRunning;
+            els.healthPill.className = anyRunning ? "pill pill-warn" : "pill pill-ok";
+            if (state.icTriggerRunning) {
+              els.healthPill.textContent = "IC Pass Running...";
+            } else if (state.triggerRunning) {
+              els.healthPill.textContent = "Session Running...";
+            } else {
+              els.healthPill.textContent =
+                "Healthy · " + state.threads.length + " threads · " + data.sessions_count + " sessions";
+            }
+            syncTriggerButtons();
           } else {
             els.healthPill.className = "pill pill-bad";
             els.healthPill.textContent = "Degraded";
@@ -736,12 +1082,937 @@
         }
       }
 
+      // =====================================================================
+      // Tab switching
+      // =====================================================================
+
+      function setActiveTab(tab) {
+        state.activeTab = tab === "sessions" ? "sessions" : "threads";
+        const isThreads = state.activeTab === "threads";
+
+        els.tabIcThreads.classList.toggle("active", isThreads);
+        els.tabIcThreads.setAttribute("aria-selected", String(isThreads));
+        els.tabLegacySessions.classList.toggle("active", !isThreads);
+        els.tabLegacySessions.setAttribute("aria-selected", String(!isThreads));
+
+        els.triggerIcBtn.classList.toggle("hidden", !isThreads);
+        els.triggerBtn.classList.toggle("hidden", isThreads);
+        els.threadFilterBar.classList.toggle("hidden", !isThreads);
+        els.sidebarTitle.textContent = isThreads ? "IC Research Threads" : "Recent Sessions";
+
+        if (isThreads) {
+          renderThreadFilterBar();
+          renderThreadList();
+          if (state.selectedThreadDetail) {
+            renderThreadDetail(state.selectedThreadDetail);
+          } else if (state.threads.length) {
+            selectThread(state.threads[0].thread_id);
+          } else {
+            renderThreadDetail(null);
+          }
+        } else {
+          renderSessionList();
+          if (state.selectedDetail) {
+            renderSessionDetail(state.selectedDetail);
+          } else if (state.sessions.length) {
+            selectSession(state.sessions[0].id);
+          } else {
+            renderSessionDetail(null);
+          }
+        }
+      }
+
+      // =====================================================================
+      // v3 Investment Committee Threads UI
+      // =====================================================================
+
+      function renderThreadFilterBar() {
+        clearNode(els.threadFilterBar);
+        for (const statusKey of THREAD_FILTERS) {
+          const active = state.threadFilter === statusKey;
+          els.threadFilterBar.appendChild(
+            h("button", {
+              type: "button",
+              className: "filter-pill" + (active ? " active" : ""),
+              "data-status-filter": statusKey,
+              text: statusKey.replace(/_/g, " "),
+              onClick: () => {
+                if (state.threadFilter !== statusKey) {
+                  state.threadFilter = statusKey;
+                  renderThreadFilterBar();
+                  loadThreads(true);
+                }
+              },
+            })
+          );
+        }
+      }
+
+      function renderThreadList() {
+        if (state.activeTab !== "threads") return;
+        clearNode(els.feedList);
+        els.feedCountBadge.textContent = String(state.threads.length);
+
+        if (!state.threads.length) {
+          els.feedList.appendChild(
+            h("div", {
+              className: "empty-state",
+              text:
+                state.threadFilter === "ALL"
+                  ? "No IC research threads recorded yet."
+                  : "No threads with status " + state.threadFilter + ".",
+            })
+          );
+          return;
+        }
+
+        for (const th of state.threads) {
+          const isActive = th.thread_id === state.selectedThreadId;
+          const item = h(
+            "button",
+            {
+              type: "button",
+              className: "session-item" + (isActive ? " active" : ""),
+              onClick: () => {
+                setDrawerOpen(false);
+                selectThread(th.thread_id);
+              },
+            },
+            [
+              h("div", { className: "session-item-top" }, [
+                h("div", { className: "badge-row" }, [
+                  th.symbol ? h("span", { className: "ticker-badge", text: th.symbol }) : null,
+                  h("span", { className: "pill", text: "R" + (th.current_round || 1) }),
+                ]),
+                h("span", { className: statusPillClass(th.status), text: th.status || "OPEN" }),
+              ]),
+              h("div", { className: "thread-title", text: th.title || "Untitled Research Thread" }),
+              h("div", {
+                className: "session-meta",
+                text: (th.originating_desk || "desk") + " · " + (th.memo_kind || "trade_pick"),
+              }),
+              h("div", {
+                className: "session-counts",
+                text: "Updated " + fmtTimestamp(th.updated_at || th.created_at),
+              }),
+            ]
+          );
+          els.feedList.appendChild(item);
+        }
+      }
+
+      function renderCitationsBlock(citations, headingText) {
+        if (!Array.isArray(citations) || !citations.length) return null;
+        const wrap = h("div", { className: "citation-list" });
+        if (headingText) {
+          wrap.appendChild(h("div", { className: "metric-label", text: headingText }));
+        }
+        for (const cit of citations) {
+          const chips = [];
+          if (cit.key_metrics && typeof cit.key_metrics === "object" && !Array.isArray(cit.key_metrics)) {
+            for (const [k, v] of Object.entries(cit.key_metrics)) {
+              const valStr = typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+              chips.push(h("span", { className: "metric-chip", text: k + ": " + valStr }));
+            }
+          }
+          wrap.appendChild(
+            h("div", { className: "citation-item" }, [
+              h("div", { className: "badge-row" }, [
+                h("span", { className: "pill pill-info", text: cit.tool || "research_tool" }),
+                cit.symbol ? h("span", { className: "pill", text: cit.symbol }) : null,
+                cit.captured_at
+                  ? h("span", { className: "session-meta", text: fmtTimestamp(cit.captured_at) })
+                  : null,
+              ]),
+              cit.summary
+                ? h("div", { style: { marginTop: "4px" }, text: cit.summary })
+                : null,
+              chips.length ? h("div", { className: "citation-metrics" }, chips) : null,
+            ])
+          );
+        }
+        return wrap;
+      }
+
+      function renderProviderBadgesForRun(run) {
+        if (!run) return [];
+        const badges = [];
+        if (run.physical_provider) {
+          badges.push(
+            h("span", {
+              className: providerPillClass(run.physical_provider),
+              text: "Provider: " + run.physical_provider,
+            })
+          );
+        }
+        if (run.failover_from) {
+          const reasonPart = run.failover_reason ? " (" + run.failover_reason + ")" : "";
+          badges.push(
+            h("span", {
+              className: "pill pill-warn",
+              text: "Failover: " + run.failover_from + " -> " + (run.physical_provider || "?") + reasonPart,
+            })
+          );
+        }
+        if (run.is_same_provider_subagent) {
+          badges.push(h("span", { className: "pill pill-purple", text: "Subagent Isolation" }));
+        }
+        if (typeof run.latency_ms === "number") {
+          badges.push(h("span", { className: "pill", text: run.latency_ms + "ms" }));
+        }
+        return badges;
+      }
+
+      function findMatchingDeskRun(deskRuns, deskId, roundNum) {
+        if (!Array.isArray(deskRuns) || !deskRuns.length) return null;
+        const exact = deskRuns.find(
+          (r) => r.logical_desk === deskId && Number(r.round_num) === Number(roundNum)
+        );
+        if (exact) return exact;
+        return deskRuns.find((r) => r.logical_desk === deskId) || null;
+      }
+
+      function renderTradeParamsGrid(tradeParams) {
+        if (!tradeParams || typeof tradeParams !== "object" || Array.isArray(tradeParams)) return null;
+        const entries = Object.entries(tradeParams).filter(([, v]) => v !== null && v !== undefined && v !== "");
+        if (!entries.length) return null;
+
+        const moneyKeys = new Set([
+          "entry",
+          "entry_price",
+          "stop",
+          "stop_price",
+          "target",
+          "target_price",
+          "notional_usd",
+          "risk_usd",
+          "max_loss_usd",
+        ]);
+        const grid = h("div", { className: "metrics-grid" });
+        for (const [k, v] of entries) {
+          const formatted = moneyKeys.has(k) && !Number.isNaN(Number(v))
+            ? fmtMoney(v)
+            : typeof v === "object"
+              ? JSON.stringify(v)
+              : String(v);
+          grid.appendChild(
+            h("div", {}, [
+              h("div", { className: "metric-label", text: k.replace(/_/g, " ") }),
+              h("div", { className: "metric-val", text: formatted }),
+            ])
+          );
+        }
+        return grid;
+      }
+
+      function renderMemoRevisionCard(rev, citations, deskRuns) {
+        const versionNum = Number(rev.version_num || 1);
+        const matchingRun = findMatchingDeskRun(deskRuns, rev.desk_id, versionNum);
+        const providerBorder = matchingRun ? agentBorderClass(matchingRun.physical_provider) : "";
+
+        const headerBadges = [
+          h("span", { className: versionNum > 1 ? "pill pill-info" : "pill pill-ok", text: "Memo v" + versionNum }),
+          h("span", { className: "pill", text: rev.desk_id || "originating_desk" }),
+          ...renderProviderBadgesForRun(matchingRun),
+        ];
+
+        const cardChildren = [
+          h("div", { className: "pitch-header" }, [
+            h("div", { className: "badge-row" }, headerBadges),
+            h("span", { className: "session-meta", text: fmtTimestamp(rev.created_at) }),
+          ]),
+        ];
+
+        if (rev.changes_summary) {
+          cardChildren.push(
+            h("div", { className: "callout callout-changes" }, [
+              h("span", { className: "callout-label", text: "Revision Changes (v" + versionNum + ")" }),
+              h("div", { text: rev.changes_summary }),
+            ])
+          );
+        }
+
+        cardChildren.push(
+          h("p", { className: "thesis", text: rev.thesis || "No thesis provided." })
+        );
+
+        if (rev.bear_case) {
+          cardChildren.push(
+            h("div", { className: "callout callout-bear" }, [
+              h("span", { className: "callout-label", text: "Bear Case / Counter-Thesis" }),
+              h("div", { text: rev.bear_case }),
+            ])
+          );
+        }
+
+        const paramsGrid = renderTradeParamsGrid(rev.trade_params);
+        if (paramsGrid) cardChildren.push(paramsGrid);
+
+        // Revision evidence items (inline) if not already represented by citations
+        const revCitations = citations.filter(
+          (c) => c.revision_id === rev.revision_id && !c.reply_id
+        );
+        if (revCitations.length) {
+          cardChildren.push(renderCitationsBlock(revCitations, "Cited Research & Tool Evidence"));
+        } else if (Array.isArray(rev.evidence) && rev.evidence.length) {
+          const evList = h("div", { className: "citation-list" }, [
+            h("div", { className: "metric-label", text: "Memo Evidence" }),
+          ]);
+          for (const ev of rev.evidence) {
+            if (ev && typeof ev === "object") {
+              evList.appendChild(
+                h("div", { className: "citation-item" }, [
+                  ev.tool ? h("span", { className: "pill pill-info", text: ev.tool }) : null,
+                  " ",
+                  h("span", { text: ev.summary || JSON.stringify(ev) }),
+                ])
+              );
+            } else {
+              evList.appendChild(h("div", { className: "citation-item", text: String(ev) }));
+            }
+          }
+          cardChildren.push(evList);
+        }
+
+        return h("article", { className: "card " + providerBorder }, cardChildren);
+      }
+
+      function renderReplyCard(reply, citations, deskRuns) {
+        const verdict = String(reply.verdict || "REVISE").toUpperCase();
+        const isCio = verdict === "CIO_COMMENT" || verdict === "CIO_VETO";
+        const matchingRun = isCio ? null : findMatchingDeskRun(deskRuns, reply.desk_id, reply.round_num);
+        const borderClass =
+          verdict === "CIO_VETO"
+            ? "border-veto"
+            : verdict === "CIO_COMMENT"
+              ? "border-cio"
+              : matchingRun
+                ? agentBorderClass(matchingRun.physical_provider)
+                : "";
+
+        const leftBadges = [
+          h("strong", { text: reply.desk_id || "desk" }),
+          h("span", { className: statusPillClass(verdict), text: verdict.replace(/_/g, " ") }),
+          h("span", { className: "pill", text: "Round " + (reply.round_num || 1) }),
+          ...renderProviderBadgesForRun(matchingRun),
+        ];
+
+        const topChildren = [h("div", { className: "badge-row" }, leftBadges)];
+        if (typeof reply.confidence === "number" && !Number.isNaN(reply.confidence)) {
+          const pct = Math.max(0, Math.min(100, Math.round(reply.confidence * 100)));
+          topChildren.push(
+            h("div", { className: "confidence-wrap", title: "Peer desk confidence" }, [
+              h("div", { className: "confidence-bar" }, [
+                h("div", { className: "confidence-fill", style: { width: pct + "%" } }),
+              ]),
+              h("span", { className: "confidence-pct", text: pct + "%" }),
+            ])
+          );
+        }
+
+        const rowChildren = [
+          h("div", { className: "critique-top" }, topChildren),
+          h("div", { style: { whiteSpace: "pre-wrap", fontSize: "0.88rem" }, text: reply.rationale || "" }),
+        ];
+
+        const gaps = Array.isArray(reply.gaps) ? reply.gaps.filter(Boolean) : [];
+        if (gaps.length) {
+          const ul = h("ul", { className: "gaps-list" });
+          for (const g of gaps) {
+            ul.appendChild(h("li", { text: typeof g === "object" ? JSON.stringify(g) : String(g) }));
+          }
+          rowChildren.push(
+            h("div", { style: { marginTop: "8px" } }, [
+              h("div", { className: "metric-label", text: "Explicit Research Gaps" }),
+              ul,
+            ])
+          );
+        }
+
+        const replyCitations = citations.filter((c) => c.reply_id === reply.reply_id);
+        if (replyCitations.length) {
+          rowChildren.push(renderCitationsBlock(replyCitations, "Cited Metrics & Tools"));
+        }
+
+        rowChildren.push(
+          h("div", {
+            className: "session-meta",
+            style: { marginTop: "8px" },
+            text: fmtTimestamp(reply.created_at),
+          })
+        );
+
+        return h("div", { className: "critique-row " + borderClass }, rowChildren);
+      }
+
+      function renderThreadTimeline(detail) {
+        const revisions = Array.isArray(detail.memo_revisions)
+          ? detail.memo_revisions
+          : Array.isArray(detail.revisions)
+            ? detail.revisions
+            : [];
+        const replies = Array.isArray(detail.replies) ? detail.replies : [];
+        const citations = Array.isArray(detail.citations) ? detail.citations : [];
+        const deskRuns = Array.isArray(detail.desk_runs) ? detail.desk_runs : [];
+
+        const section = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Timeline" }),
+            "Multi-Round Research & Red-Team Deliberation",
+          ]),
+        ]);
+
+        if (!revisions.length && !replies.length) {
+          section.appendChild(
+            h("div", { className: "empty-state", text: "No memo revisions or peer replies recorded yet." })
+          );
+          return section;
+        }
+
+        const timeline = h("div", { className: "timeline" });
+        const renderedReplyIds = new Set();
+
+        for (const rev of revisions) {
+          timeline.appendChild(renderMemoRevisionCard(rev, citations, deskRuns));
+
+          const vNum = Number(rev.version_num || 1);
+          const roundReplies = replies.filter(
+            (rep) =>
+              !renderedReplyIds.has(rep.reply_id) &&
+              (rep.revision_id === rev.revision_id ||
+                (!rep.revision_id && Number(rep.round_num) === vNum))
+          );
+
+          if (roundReplies.length) {
+            const replyWrap = h("div", { className: "timeline-reply-wrap" });
+            for (const rep of roundReplies) {
+              renderedReplyIds.add(rep.reply_id);
+              replyWrap.appendChild(renderReplyCard(rep, citations, deskRuns));
+            }
+            timeline.appendChild(replyWrap);
+          }
+        }
+
+        const remainingReplies = replies.filter((rep) => !renderedReplyIds.has(rep.reply_id));
+        if (remainingReplies.length) {
+          const extraWrap = h("div", { className: "timeline-reply-wrap" });
+          for (const rep of remainingReplies) {
+            extraWrap.appendChild(renderReplyCard(rep, citations, deskRuns));
+          }
+          timeline.appendChild(extraWrap);
+        }
+
+        // Unlinked thread-level citations if any
+        const unlinkedCitations = citations.filter((c) => !c.revision_id && !c.reply_id);
+        if (unlinkedCitations.length) {
+          timeline.appendChild(
+            h("div", { className: "card" }, [
+              renderCitationsBlock(unlinkedCitations, "Thread-Level Research Citations"),
+            ])
+          );
+        }
+
+        section.appendChild(timeline);
+        return section;
+      }
+
+      function renderFinalVoteSummary(detail) {
+        const replies = Array.isArray(detail.replies) ? detail.replies : [];
+        const peerReplies = replies.filter((r) => {
+          const v = String(r.verdict || "").toUpperCase();
+          return v === "APPROVE" || v === "REVISE" || v === "REJECT";
+        });
+        const latestRound = peerReplies.reduce((acc, r) => Math.max(acc, Number(r.round_num || 1)), 0);
+        const latestPeerReplies = latestRound
+          ? peerReplies.filter((r) => Number(r.round_num || 1) === latestRound)
+          : [];
+
+        let approves = 0;
+        let revises = 0;
+        let rejects = 0;
+        for (const r of latestPeerReplies) {
+          const v = String(r.verdict || "").toUpperCase();
+          if (v === "APPROVE") approves += 1;
+          else if (v === "REVISE") revises += 1;
+          else if (v === "REJECT") rejects += 1;
+        }
+        const total = latestPeerReplies.length;
+        const cioVetoed = replies.some((r) => String(r.verdict || "").toUpperCase() === "CIO_VETO");
+
+        return h("div", { className: "card" }, [
+          h("div", { className: "pitch-header" }, [
+            h("strong", { text: "Final IC Vote Summary" }),
+            h("span", { className: statusPillClass(detail.status), text: detail.status || "OPEN" }),
+          ]),
+          h("div", { className: "badge-row", style: { marginBottom: "8px" } }, [
+            h("span", { className: "pill pill-ok", text: "APPROVE: " + approves }),
+            h("span", { className: "pill pill-warn", text: "REVISE: " + revises }),
+            h("span", { className: "pill pill-bad", text: "REJECT: " + rejects }),
+            latestRound ? h("span", { className: "pill", text: "Latest Peer Round: R" + latestRound }) : null,
+            cioVetoed ? h("span", { className: "pill pill-bad", text: "CIO VETOED" }) : null,
+          ]),
+          h("div", {
+            className: "session-meta",
+            text:
+              total > 0
+                ? approves + "/" + total + " peer desks approved in Round " + latestRound + " (requires >= 2/3 consensus)."
+                : "Awaiting peer red-team votes.",
+          }),
+        ]);
+      }
+
+      function renderPolicyAuditCard(detail) {
+        const audit = detail.policy_audit;
+        if (!audit || typeof audit !== "object") {
+          return h("div", { className: "card" }, [
+            h("div", { className: "pitch-header" }, [
+              h("strong", { text: "PolicyEngine Audit" }),
+              h("span", { className: "pill", text: "PENDING" }),
+            ]),
+            h("div", { className: "session-meta", text: "No deterministic PolicyEngine audit recorded yet." }),
+          ]);
+        }
+
+        const allowed = Boolean(audit.allowed);
+        const children = [
+          h("div", { className: "pitch-header" }, [
+            h("strong", { text: "PolicyEngine Audit" }),
+            h("span", {
+              className: allowed ? "pill pill-ok" : "pill pill-bad",
+              text: allowed ? "POLICY ALLOWED" : "POLICY BLOCKED",
+            }),
+          ]),
+          h("div", { className: "badge-row", style: { marginBottom: "8px" } }, [
+            audit.kill_switch_level
+              ? h("span", { className: "pill", text: "Kill Switch: " + audit.kill_switch_level })
+              : null,
+            audit.size_multiplier !== null && audit.size_multiplier !== undefined
+              ? h("span", { className: "pill", text: "Size: " + audit.size_multiplier + "x" })
+              : null,
+          ]),
+        ];
+
+        if (audit.cio_veto && audit.cio_veto.vetoed) {
+          children.push(
+            h("div", { className: "callout callout-veto" }, [
+              h("span", {
+                className: "callout-label",
+                text: "CIO Veto by " + (audit.cio_veto.author || "CIO"),
+              }),
+              h("div", { text: audit.cio_veto.reason || "Thread killed by CIO." }),
+              audit.cio_veto.vetoed_at
+                ? h("div", { className: "session-meta", text: fmtTimestamp(audit.cio_veto.vetoed_at) })
+                : null,
+            ])
+          );
+        }
+
+        const violations = Array.isArray(audit.violations) ? audit.violations : [];
+        if (violations.length) {
+          const ul = h("ul", { className: "violation-list" });
+          for (const v of violations) {
+            if (v && typeof v === "object") {
+              ul.appendChild(
+                h("li", {}, [
+                  h("span", { className: "rule-code", text: "[" + (v.rule || "rule") + "]" }),
+                  h("span", { text: v.message || JSON.stringify(v) }),
+                ])
+              );
+            } else {
+              ul.appendChild(h("li", { text: String(v) }));
+            }
+          }
+          children.push(ul);
+        } else if (allowed) {
+          children.push(
+            h("div", { className: "session-meta", text: "All deterministic PolicyEngine guardrails satisfied." })
+          );
+        }
+
+        children.push(
+          h("details", {}, [
+            h("summary", { text: "Raw Policy Audit JSON" }),
+            h("pre", { className: "json-box", text: JSON.stringify(audit, null, 2) }),
+          ])
+        );
+
+        return h("div", { className: "card" }, children);
+      }
+
+      function renderExecutionReceiptCard(detail) {
+        const exec = detail.execution_audit;
+        if (!exec || typeof exec !== "object") {
+          return h("div", { className: "card" }, [
+            h("div", { className: "pitch-header" }, [
+              h("strong", { text: "Execution Receipt" }),
+              h("span", { className: "pill", text: "NOT EXECUTED" }),
+            ]),
+            h("div", { className: "session-meta", text: "No brokerage review or order execution receipt recorded." }),
+          ]);
+        }
+
+        const isDry = exec.dry_run !== false;
+        const rejectReason =
+          exec.error_message ||
+          exec.rejection_reason ||
+          exec.blocked_reason ||
+          exec.error ||
+          exec.reason ||
+          null;
+
+        const children = [
+          h("div", { className: "pitch-header" }, [
+            h("div", { className: "badge-row" }, [
+              h("strong", { text: "Execution Receipt" }),
+              h("span", {
+                className: isDry ? "pill pill-warn" : "pill pill-exec",
+                text: isDry ? "DRY RUN" : "LIVE FILL",
+              }),
+            ]),
+            h("span", { className: statusPillClass(exec.status), text: exec.status || "unknown" }),
+          ]),
+        ];
+
+        const summaryFields = [];
+        for (const key of ["order_id", "symbol", "side", "quantity", "qty", "fill_price", "notional_usd"]) {
+          if (exec[key] !== undefined && exec[key] !== null && exec[key] !== "") {
+            summaryFields.push(h("span", { className: "metric-chip", text: key + ": " + String(exec[key]) }));
+          }
+        }
+        if (summaryFields.length) {
+          children.push(h("div", { className: "citation-metrics", style: { marginBottom: "8px" } }, summaryFields));
+        }
+
+        if (rejectReason) {
+          children.push(
+            h("div", { className: "callout callout-veto" }, [
+              h("span", { className: "callout-label", text: "Fail-Closed Rejection / Error" }),
+              h("div", { text: String(rejectReason) }),
+            ])
+          );
+        }
+
+        children.push(
+          h("details", {}, [
+            h("summary", { text: "Execution Receipt JSON" }),
+            h("pre", { className: "json-box", text: JSON.stringify(exec, null, 2) }),
+          ])
+        );
+
+        return h("div", { className: "card" }, children);
+      }
+
+      function renderCioActionBar(detail) {
+        const isTerminal = detail.status === "KILLED" || detail.status === "EXECUTED";
+        const authorInput = h("input", {
+          type: "text",
+          className: "input-field",
+          value: "CIO",
+          placeholder: "Author (e.g. CIO)",
+          "aria-label": "CIO author name",
+        });
+        const bodyInput = h("textarea", {
+          className: "textarea-field",
+          placeholder: "Add a CIO challenge comment, research question, or veto rationale...",
+          "aria-label": "CIO comment or veto rationale",
+        });
+
+        const commentBtn = h("button", {
+          type: "button",
+          className: "btn-primary",
+          text: "Post CIO Comment",
+          onClick: async () => {
+            const bodyText = bodyInput.value.trim();
+            if (!bodyText) {
+              showBanner("bad", "Please enter a CIO comment before posting.");
+              bodyInput.focus();
+              return;
+            }
+            const author = authorInput.value.trim() || "CIO";
+            commentBtn.disabled = true;
+            vetoBtn.disabled = true;
+            await submitThreadChallenge(detail.thread_id, "comment", bodyText, author);
+          },
+        });
+
+        const vetoBtn = h("button", {
+          type: "button",
+          className: "btn-danger",
+          disabled: isTerminal,
+          text: detail.status === "KILLED" ? "Thread Killed" : "Veto & Kill Thread",
+          onClick: async () => {
+            const confirmed = window.confirm(
+              "Veto & Kill thread '" + (detail.title || detail.thread_id) + "'? This sets status to KILLED and blocks execution."
+            );
+            if (!confirmed) return;
+            const author = authorInput.value.trim() || "CIO";
+            const reason =
+              bodyInput.value.trim() || "CIO vetoed and killed thread via IC Discussion Board.";
+            commentBtn.disabled = true;
+            vetoBtn.disabled = true;
+            await submitThreadChallenge(detail.thread_id, "veto", reason, author);
+          },
+        });
+
+        return h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-purple", text: "CIO Control" }),
+            "CIO Action Bar",
+          ]),
+          h("div", { className: "cio-bar" }, [
+            h("div", { className: "cio-form-row" }, [
+              h("span", { className: "metric-label", text: "Author" }),
+              authorInput,
+              isTerminal
+                ? h("span", {
+                    className: "session-meta",
+                    text: "Thread is " + detail.status + "; veto disabled.",
+                  })
+                : null,
+            ]),
+            bodyInput,
+            h("div", { className: "cio-actions" }, [
+              h("div", { className: "badge-row" }, [commentBtn]),
+              vetoBtn,
+            ]),
+          ]),
+        ]);
+      }
+
+      async function submitThreadChallenge(threadId, action, bodyText, author) {
+        showBanner("info", action === "veto" ? "Recording CIO veto..." : "Posting CIO comment...");
+        const { ok, data } = await apiFetch(
+          "/api/threads/" + encodeURIComponent(threadId) + "/challenge",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action, body: bodyText, author }),
+          }
+        );
+
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to submit CIO action.");
+          if (state.selectedThreadDetail) renderThreadDetail(state.selectedThreadDetail);
+          return;
+        }
+
+        showBanner(
+          action === "veto" ? "ok" : "ok",
+          action === "veto"
+            ? "CIO veto recorded — thread status set to KILLED."
+            : "CIO comment posted to thread."
+        );
+        if (data && data.thread) {
+          state.selectedThreadDetail = data.thread;
+          renderThreadDetail(data.thread);
+        } else {
+          await selectThread(threadId);
+        }
+        await loadThreads(false);
+      }
+
+      function renderThreadDetail(detail) {
+        if (state.activeTab !== "threads") return;
+        clearNode(els.detailRoot);
+        if (!detail) {
+          els.detailRoot.appendChild(
+            h("div", {
+              className: "empty-state",
+              text: "Select an IC Research Thread or click \"Trigger IC Run\" to begin.",
+            })
+          );
+          return;
+        }
+
+        const revisions = Array.isArray(detail.memo_revisions)
+          ? detail.memo_revisions
+          : Array.isArray(detail.revisions)
+            ? detail.revisions
+            : [];
+        const replies = Array.isArray(detail.replies) ? detail.replies : [];
+        const citations = Array.isArray(detail.citations) ? detail.citations : [];
+        const deskRuns = Array.isArray(detail.desk_runs) ? detail.desk_runs : [];
+
+        const hero = h("section", { className: "card" }, [
+          h("div", { className: "hero-header" }, [
+            h("div", {}, [
+              h("div", { className: "badge-row", style: { marginBottom: "6px" } }, [
+                detail.symbol ? h("span", { className: "ticker-badge", text: detail.symbol }) : null,
+                h("span", { className: "pill", text: detail.originating_desk || "desk" }),
+                h("span", { className: "pill pill-info", text: detail.memo_kind || "trade_pick" }),
+                h("span", { className: "pill", text: "Round " + (detail.current_round || 1) }),
+              ]),
+              h("h1", { className: "hero-title", text: detail.title || "Untitled IC Thread" }),
+              h("p", {
+                className: "hero-sub",
+                text:
+                  "Thread: " +
+                  detail.thread_id +
+                  " · Created: " +
+                  fmtTimestamp(detail.created_at) +
+                  " · Updated: " +
+                  fmtTimestamp(detail.updated_at),
+              }),
+            ]),
+            h("span", { className: statusPillClass(detail.status), text: detail.status || "OPEN" }),
+          ]),
+          h("div", { className: "kpi-grid" }, [
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Memo Revisions" }),
+              h("div", { className: "kpi-value", text: String(revisions.length) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Peer & CIO Replies" }),
+              h("div", { className: "kpi-value", text: String(replies.length) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Research Citations" }),
+              h("div", { className: "kpi-value", text: String(citations.length) }),
+            ]),
+            h("div", { className: "kpi" }, [
+              h("div", { className: "kpi-label", text: "Desk Runs" }),
+              h("div", { className: "kpi-value", text: String(deskRuns.length) }),
+            ]),
+          ]),
+        ]);
+
+        const governanceSection = h("section", { className: "section" }, [
+          h("h2", { className: "section-title" }, [
+            h("span", { className: "pill pill-info", text: "Governance & Execution" }),
+            "Final Vote, PolicyEngine Audit & Execution Receipt",
+          ]),
+          renderFinalVoteSummary(detail),
+          h("div", { className: "two-col-grid", style: { marginTop: "14px" } }, [
+            renderPolicyAuditCard(detail),
+            renderExecutionReceiptCard(detail),
+          ]),
+        ]);
+
+        els.detailRoot.appendChild(hero);
+        els.detailRoot.appendChild(renderThreadTimeline(detail));
+        els.detailRoot.appendChild(governanceSection);
+        els.detailRoot.appendChild(renderCioActionBar(detail));
+      }
+
+      async function selectThread(threadId) {
+        state.selectedThreadId = threadId;
+        renderThreadList();
+        const { ok, data } = await apiFetch("/api/threads/" + encodeURIComponent(threadId));
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to load IC thread detail.");
+          return;
+        }
+        state.selectedThreadDetail = data;
+        renderThreadDetail(data);
+      }
+
+      async function loadThreads(autoSelectFirst) {
+        let url = "/api/threads?limit=50";
+        if (state.threadFilter && state.threadFilter !== "ALL") {
+          url += "&status=" + encodeURIComponent(state.threadFilter);
+        }
+        const { ok, data } = await apiFetch(url);
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to load IC research threads.");
+          return;
+        }
+        state.threads = Array.isArray(data.threads) ? data.threads : [];
+        if (data.trigger) {
+          state.icTriggerRunning = Boolean(data.trigger.running);
+          state.lastIcTriggerError = data.trigger.last_error || null;
+          state.lastIcTriggerSessionId = data.trigger.last_session_id || null;
+          syncTriggerButtons();
+        }
+        renderThreadList();
+
+        if (state.activeTab !== "threads") return;
+
+        if (state.selectedThreadId && state.threads.some((t) => t.thread_id === state.selectedThreadId)) {
+          await selectThread(state.selectedThreadId);
+        } else if (autoSelectFirst && state.threads.length) {
+          await selectThread(state.threads[0].thread_id);
+        } else if (!state.threads.length) {
+          state.selectedThreadDetail = null;
+          renderThreadDetail(null);
+        }
+      }
+
+      function stopIcPolling() {
+        state.icPolling = false;
+        if (state.icPollTimer !== null) {
+          clearTimeout(state.icPollTimer);
+          state.icPollTimer = null;
+        }
+      }
+
+      function scheduleNextIcPoll() {
+        if (!state.icPolling) return;
+        state.icPollTimer = setTimeout(async () => {
+          state.icPollTimer = null;
+          if (!state.icPolling) return;
+          await loadThreads(true);
+          await refreshHealth();
+          if (!state.icPolling) return;
+          if (!state.icTriggerRunning) {
+            stopIcPolling();
+            if (state.lastIcTriggerError) {
+              showBanner("bad", state.lastIcTriggerError);
+            } else {
+              showBanner("ok", "IC research pass completed and feed refreshed.");
+            }
+            return;
+          }
+          scheduleNextIcPoll();
+        }, 2000);
+      }
+
+      function startIcPolling() {
+        stopIcPolling();
+        state.icPolling = true;
+        scheduleNextIcPoll();
+      }
+
+      async function triggerIcRun() {
+        els.triggerIcBtn.disabled = true;
+        state.lastIcTriggerError = null;
+        showBanner("info", "Starting on-demand Investment Committee pass (dry run)...");
+        const { ok, status, data } = await apiFetch("/api/threads/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dry_run: true, trigger_source: "web_ui" }),
+        });
+
+        if (status === 409) {
+          showBanner("info", (data && data.error) || "An IC pass is already running.");
+          state.icTriggerRunning = true;
+          syncTriggerButtons();
+          startIcPolling();
+          return;
+        }
+        if (!ok) {
+          showBanner("bad", (data && data.error) || "Failed to trigger IC pass.");
+          await refreshHealth();
+          return;
+        }
+
+        state.icTriggerRunning = true;
+        syncTriggerButtons();
+        showBanner("info", "IC pass running (" + (data.session_id || "pending") + "). Live polling active...");
+        await refreshHealth();
+        startIcPolling();
+      }
+
+      // =====================================================================
+      // Legacy v2 Council Sessions UI (preserved)
+      // =====================================================================
+
       function renderSessionList() {
-        clearNode(els.sessionList);
-        els.sessionCountBadge.textContent = String(state.sessions.length);
+        if (state.activeTab !== "sessions") return;
+        clearNode(els.feedList);
+        els.feedCountBadge.textContent = String(state.sessions.length);
 
         if (!state.sessions.length) {
-          els.sessionList.appendChild(
+          els.feedList.appendChild(
             h("div", { className: "empty-state", text: "No council sessions recorded yet." })
           );
           return;
@@ -780,7 +2051,7 @@
               ]),
             ]
           );
-          els.sessionList.appendChild(item);
+          els.feedList.appendChild(item);
         }
       }
 
@@ -1080,6 +2351,7 @@
       }
 
       function renderSessionDetail(detail) {
+        if (state.activeTab !== "sessions") return;
         clearNode(els.detailRoot);
         if (!detail) {
           els.detailRoot.appendChild(
@@ -1155,8 +2427,11 @@
           state.triggerRunning = Boolean(data.trigger.running);
           state.lastTriggerError = data.trigger.last_error || null;
           state.lastTriggerSessionId = data.trigger.last_session_id || null;
+          syncTriggerButtons();
         }
         renderSessionList();
+
+        if (state.activeTab !== "sessions") return;
 
         if (state.selectedSessionId && state.sessions.some((s) => s.id === state.selectedSessionId)) {
           await selectSession(state.selectedSessionId);
@@ -1223,6 +2498,7 @@
         if (status === 409) {
           showBanner("info", (data && data.error) || "A council session is already running.");
           state.triggerRunning = true;
+          syncTriggerButtons();
           startPolling();
           return;
         }
@@ -1233,6 +2509,7 @@
         }
 
         state.triggerRunning = true;
+        syncTriggerButtons();
         showBanner("info", "Council session running (" + (data.session_id || "pending") + "). Live polling active...");
         await refreshHealth();
         startPolling();
@@ -1247,17 +2524,26 @@
         setDrawerOpen(!els.sidebar.classList.contains("open"));
       });
       els.drawerBackdrop.addEventListener("click", () => setDrawerOpen(false));
+      els.tabIcThreads.addEventListener("click", () => setActiveTab("threads"));
+      els.tabLegacySessions.addEventListener("click", () => setActiveTab("sessions"));
       els.refreshBtn.addEventListener("click", async () => {
         showBanner("", "");
-        await refreshHealth();
+        await loadThreads(true);
         await loadSessions(true);
+        await refreshHealth();
       });
+      els.triggerIcBtn.addEventListener("click", triggerIcRun);
       els.triggerBtn.addEventListener("click", triggerSession);
 
       // Boot
       initTheme();
-      refreshHealth().then(async () => {
-        await loadSessions(true);
+      renderThreadFilterBar();
+      Promise.all([loadThreads(true), loadSessions(true)]).then(async () => {
+        await refreshHealth();
+        if (state.icTriggerRunning) {
+          showBanner("info", "IC pass running. Live polling active...");
+          startIcPolling();
+        }
         if (state.triggerRunning) {
           showBanner("info", "Council session running. Live polling active...");
           startPolling();
