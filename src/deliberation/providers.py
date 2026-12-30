@@ -711,7 +711,12 @@ class CLIProviderRunner:
         extra = list(self.extra_args.get(provider, ()))
         if provider == "gemini":
             gemini_bin = os.environ.get("TRADING_COUNCIL_GEMINI_BIN", "").strip() or "gemini"
-            return [gemini_bin, *extra, "-p", prompt], None
+            agy_defaults = (
+                ["--effort", "low", "--disable-slash-commands", "--output-format", "text"]
+                if os.path.basename(gemini_bin) == "agy"
+                else []
+            )
+            return [gemini_bin, *agy_defaults, *extra, "-p", prompt], None
         if provider == "codex":
             return ["codex", "exec", *extra, "-"], prompt
         if provider == "claude":
