@@ -1,0 +1,743 @@
+"""Fail-closed Robinhood Trading MCP connector.
+
+Targets ``https://agent.robinhood.com/mcp/trading`` via an injectable
+``MCPTransport`` protocol. Enforces all Trading Council safety boundaries:
+
+1. Domain isolation: zero ``neuros`` imports (pure Python stdlib + ``src.policy``).
+2. Read-only portfolio sync normalized for ``data.json`` and
+   ``workflows/_position_helpers.py``.
+3. Fail-closed write path:
+   - ``PolicyEngine.evaluate(intent, account)`` runs first; any violation aborts
+     before any MCP call.
+   - Duplicate-order check via ``get_recent_orders()`` (COUNCIL.md rules 4 & 6).
+   - ``review_equity_order`` / ``review_option_order`` ALWAYS runs before any
+     ``place_*_order``; any review error or rejection aborts immediately.
+   - Live writes are disabled by default (``live_writes_enabled=False`` and
+     ``dry_run=True``). Only when BOTH ``dry_run=False`` AND
+     ``self.live_writes_enabled=True`` AND policy + duplicate + review checks
+     all succeed will ``place_*_order`` be invoked.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Protocol, Sequence, runtime_checkable
+
+from src.policy import (
+    AccountState,
+    InstrumentType,
+    OrderIntent,
+    PolicyDecision,
+    PolicyEngine,
+    WashSaleRecord,
+    _normalize_ticker,
+)
+
+DEFAULT_ROBINHOOD_MCP_URL = "https://agent.robinhood.com/mcp/trading"
+
+_OPTION_INSTRUMENTS = frozenset(
+    {
+        InstrumentType.LONG_OPTION,
+        InstrumentType.DEBIT_SPREAD,
+        InstrumentType.CREDIT_SPREAD,
+        InstrumentType.SHORT_OPTION,
+    }
+)
+
+_OPEN_ORDER_STATES = frozenset(
+    {
+        "open",
+        "pending",
+        "queued",
+        "unconfirmed",
+        "confirmed",
+        "partially_filled",
+        "new",
+        "working",
+        "accepted",
+    }
+)
+
+_REJECTED_STATUSES = frozenset(
+    {
+        "rejected",
+        "failed",
+        "error",
+        "invalid",
+        "denied",
+        "cancelled",
+        "canceled",
+    }
+)
+
+_ACTIVE_SLEEVES = frozenset({"active", "swing"})
+_EXPERIMENTAL_SLEEVES = frozenset({"experimental"})
+
+_PLAN_STOP_RE = re.compile(
+    r"\bstop\b[^;$]*?\$\s*(\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+class MCPConnectorError(RuntimeError):
+    """Base error for Robinhood MCP connector failures."""
+
+
+class MCPTransportError(MCPConnectorError):
+    """Raised when the underlying MCP transport fails (network, auth, timeout, schema)."""
+
+
+@runtime_checkable
+class MCPTransport(Protocol):
+    """Injectable transport protocol for calling Robinhood MCP tools."""
+
+    def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> Any:
+        """Invoke an MCP tool by name and return its decoded payload."""
+        ...
+
+
+@dataclass(frozen=True)
+class ExecutionResult:
+    """Structured audit record for an order execution attempt."""
+
+    allowed: bool
+    status: str
+    dry_run: bool
+    policy_decision: PolicyDecision | None = None
+    review_response: dict[str, Any] | None = None
+    place_response: dict[str, Any] | None = None
+    error: str | None = None
+
+
+def _to_finite_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
+        return None
+    return num
+
+
+def _first_float(mapping: dict[str, Any], keys: Sequence[str]) -> float | None:
+    for key in keys:
+        if key in mapping:
+            num = _to_finite_float(mapping[key])
+            if num is not None:
+                return num
+    return None
+
+
+def _first_str(mapping: dict[str, Any], keys: Sequence[str], default: str = "") -> str:
+    for key in keys:
+        val = mapping.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return default
+
+
+def _extract_stop_price(position: dict[str, Any]) -> float | None:
+    sp = _to_finite_float(position.get("stop_price"))
+    if sp is not None:
+        return sp
+    plan = position.get("plan")
+    if isinstance(plan, str) and plan:
+        match = _PLAN_STOP_RE.search(plan)
+        if match:
+            return _to_finite_float(match.group(1).replace(",", ""))
+    return None
+
+
+def _compute_position_risk_usd(position: dict[str, Any]) -> float:
+    """Estimate active risk in USD matching workflows/_position_helpers.py."""
+    explicit = _to_finite_float(position.get("risk_usd"))
+    if explicit is not None:
+        return round(max(0.0, explicit), 2)
+
+    cost = _to_finite_float(position.get("cost"))
+    value = _to_finite_float(position.get("value"))
+    shares = _to_finite_float(position.get("shares"))
+    stop_price = _extract_stop_price(position)
+    side = str(position.get("side", "long")).strip().lower()
+
+    if stop_price is not None and shares is not None and shares > 0:
+        stop_value = stop_price * shares
+        candidates = [v for v in (cost, value) if v is not None]
+        if not candidates:
+            price = _first_float(position, ("current_price", "price"))
+            if price is not None:
+                candidates.append(price * shares)
+        if candidates:
+            if side == "short":
+                ref_value = min(candidates)
+                return round(max(0.0, stop_value - ref_value), 2)
+            ref_value = max(candidates)
+            return round(max(0.0, ref_value - stop_value), 2)
+
+    fallback = max((v for v in (cost, value) if v is not None), default=0.0)
+    return round(max(0.0, fallback), 2)
+
+
+def _extract_response_error(payload: Any) -> str | None:
+    """Return an error reason if an MCP review/place response indicates failure."""
+    if not isinstance(payload, dict):
+        return f"Unexpected non-dict MCP response type: {type(payload).__name__}"
+
+    if payload.get("isError") is True:
+        return _first_str(payload, ("error", "message", "detail"), "MCP tool returned isError=True")
+
+    for flag in ("ok", "approved", "valid", "success"):
+        if flag in payload and payload[flag] is False:
+            return _first_str(
+                payload,
+                ("error", "reason", "message", "detail"),
+                f"MCP response indicated {flag}=False",
+            )
+
+    err = payload.get("error")
+    if err:
+        return str(err)
+
+    errors = payload.get("errors")
+    if isinstance(errors, list) and len(errors) > 0:
+        return "; ".join(str(e) for e in errors)
+
+    status = str(payload.get("status", "")).strip().lower()
+    if status in _REJECTED_STATUSES:
+        reason = _first_str(payload, ("reason", "message", "detail"))
+        return f"Order {status}: {reason}" if reason else f"Order {status}"
+
+    return None
+
+
+class JsonRpcMCPTransport:
+    """Default fail-closed JSON-RPC 2.0 over HTTPS transport for Robinhood MCP."""
+
+    def __init__(
+        self,
+        endpoint: str = DEFAULT_ROBINHOOD_MCP_URL,
+        *,
+        auth_token: str | None = None,
+        headers: dict[str, str] | None = None,
+        timeout_seconds: float = 15.0,
+    ) -> None:
+        parsed = urllib.parse.urlparse(endpoint)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise MCPTransportError(
+                f"Invalid MCP endpoint {endpoint!r}: HTTPS URL with host is required."
+            )
+        if timeout_seconds <= 0:
+            raise MCPTransportError("timeout_seconds must be positive.")
+
+        self.endpoint = endpoint
+        self._auth_token = auth_token
+        self._headers = dict(headers) if headers else {}
+        self.timeout_seconds = timeout_seconds
+        self._request_id = 0
+
+    def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> Any:
+        self._request_id += 1
+        rpc_payload = {
+            "jsonrpc": "2.0",
+            "id": self._request_id,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": dict(arguments) if arguments else {},
+            },
+        }
+        body = json.dumps(rpc_payload).encode("utf-8")
+
+        req_headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        req_headers.update(self._headers)
+        if self._auth_token:
+            req_headers["Authorization"] = f"Bearer {self._auth_token}"
+
+        request = urllib.request.Request(
+            self.endpoint,
+            data=body,
+            headers=req_headers,
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as resp:
+                status_code = getattr(resp, "status", 200)
+                raw_bytes = resp.read()
+        except urllib.error.HTTPError as exc:
+            raise MCPTransportError(
+                f"MCP HTTP error {exc.code} calling {tool_name!r}: {exc.reason}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise MCPTransportError(
+                f"MCP network/timeout error calling {tool_name!r}: {exc}"
+            ) from exc
+
+        if status_code < 200 or status_code >= 300:
+            raise MCPTransportError(
+                f"MCP unexpected HTTP status {status_code} calling {tool_name!r}"
+            )
+
+        try:
+            decoded = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise MCPTransportError(
+                f"MCP invalid JSON response calling {tool_name!r}: {exc}"
+            ) from exc
+
+        if not isinstance(decoded, dict):
+            raise MCPTransportError(
+                f"MCP response calling {tool_name!r} must be a JSON object."
+            )
+
+        if "error" in decoded and decoded["error"] is not None:
+            raise MCPTransportError(
+                f"MCP JSON-RPC error calling {tool_name!r}: {decoded['error']}"
+            )
+
+        if "result" not in decoded:
+            raise MCPTransportError(
+                f"MCP response calling {tool_name!r} missing 'result' field."
+            )
+
+        result = decoded["result"]
+        if isinstance(result, dict):
+            if result.get("isError") is True:
+                raise MCPTransportError(
+                    f"MCP tool {tool_name!r} returned isError=True: {result}"
+                )
+            if "structuredContent" in result and isinstance(
+                result["structuredContent"], (dict, list)
+            ):
+                return result["structuredContent"]
+            content = result.get("content")
+            if isinstance(content, list) and content:
+                first = content[0]
+                if isinstance(first, dict) and first.get("type") == "text":
+                    text = first.get("text", "")
+                    try:
+                        return json.loads(text)
+                    except (TypeError, json.JSONDecodeError) as exc:
+                        raise MCPTransportError(
+                            f"MCP tool {tool_name!r} text content is not valid JSON: {exc}"
+                        ) from exc
+        return result
+
+
+class RobinhoodMCPConnector:
+    """Fail-closed connector for Robinhood Trading MCP.
+
+    Live brokerage writes are disabled by default (``live_writes_enabled=False``)
+    and ``execute_order`` defaults to ``dry_run=True``.
+    """
+
+    TOOL_GET_ACCOUNT = "get_account"
+    TOOL_GET_POSITIONS = "get_positions"
+    TOOL_GET_RECENT_ORDERS = "get_recent_orders"
+    TOOL_REVIEW_EQUITY_ORDER = "review_equity_order"
+    TOOL_PLACE_EQUITY_ORDER = "place_equity_order"
+    TOOL_REVIEW_OPTION_ORDER = "review_option_order"
+    TOOL_PLACE_OPTION_ORDER = "place_option_order"
+
+    def __init__(
+        self,
+        transport: MCPTransport | None = None,
+        *,
+        endpoint: str = DEFAULT_ROBINHOOD_MCP_URL,
+        live_writes_enabled: bool = False,
+        policy_engine: PolicyEngine | None = None,
+    ) -> None:
+        self.endpoint = endpoint
+        self.transport: MCPTransport = (
+            transport if transport is not None else JsonRpcMCPTransport(endpoint=endpoint)
+        )
+        self.live_writes_enabled = bool(live_writes_enabled)
+        self.policy_engine = policy_engine or PolicyEngine()
+
+    # ------------------------------------------------------------------
+    # Read-only portfolio sync
+    # ------------------------------------------------------------------
+
+    def get_account_snapshot(self) -> dict[str, Any]:
+        """Fetch normalized account snapshot (equity, buying_power, cash, account_nickname)."""
+        raw = self._call_transport(self.TOOL_GET_ACCOUNT, {})
+        if not isinstance(raw, dict):
+            raise MCPTransportError(
+                f"Expected dict from {self.TOOL_GET_ACCOUNT}, got {type(raw).__name__}"
+            )
+
+        data = raw.get("account") if isinstance(raw.get("account"), dict) else raw
+
+        equity = _first_float(data, ("equity", "total_equity", "portfolio_equity", "total"))
+        buying_power = _first_float(data, ("buying_power", "cash_available_for_trading"))
+        cash = _first_float(data, ("cash", "cash_balance", "unsettled_cash"))
+
+        if equity is None:
+            raise MCPTransportError("Account snapshot missing valid numeric 'equity'.")
+
+        if cash is None:
+            cash = 0.0
+        if buying_power is None:
+            buying_power = cash
+
+        nickname = _first_str(
+            data,
+            ("account_nickname", "nickname", "account_name", "name"),
+            default="",
+        )
+
+        return {
+            "equity": round(equity, 2),
+            "buying_power": round(buying_power, 2),
+            "cash": round(cash, 2),
+            "account_nickname": nickname,
+        }
+
+    def get_positions(self) -> list[dict[str, Any]]:
+        """Fetch and normalize open positions for data.json & _position_helpers.py."""
+        raw = self._call_transport(self.TOOL_GET_POSITIONS, {})
+        items = self._extract_list(raw, ("positions", "results", "items"), self.TOOL_GET_POSITIONS)
+
+        normalized: list[dict[str, Any]] = []
+        for entry in items:
+            if not isinstance(entry, dict):
+                raise MCPTransportError(
+                    f"Malformed position entry in {self.TOOL_GET_POSITIONS}: expected dict."
+                )
+
+            ticker_raw = _first_str(entry, ("ticker", "symbol", "instrument_symbol"))
+            if not ticker_raw:
+                raise MCPTransportError("Position entry missing 'ticker'/'symbol'.")
+            ticker = ticker_raw.upper()
+
+            shares = _first_float(entry, ("shares", "quantity", "qty"))
+            if shares is None:
+                raise MCPTransportError(f"Position {ticker} missing numeric 'shares'/'quantity'.")
+            if shares == 0:
+                continue
+
+            avg = _first_float(entry, ("avg", "average_buy_price", "avg_cost", "average_price"))
+            price = _first_float(
+                entry,
+                ("price", "current_price", "last_trade_price", "mark_price"),
+            )
+            value = _first_float(entry, ("value", "market_value", "equity"))
+            cost = _first_float(entry, ("cost", "cost_basis"))
+
+            if avg is None:
+                avg = round(cost / shares, 4) if (cost is not None and shares > 0) else 0.0
+            if price is None:
+                price = round(value / shares, 4) if (value is not None and shares > 0) else avg
+            if value is None:
+                value = round(shares * price, 2)
+            if cost is None:
+                cost = round(shares * avg, 2)
+
+            side = _first_str(entry, ("side", "position_side"), default="long").lower()
+            pos: dict[str, Any] = {
+                "ticker": ticker,
+                "shares": shares,
+                "avg": round(avg, 4),
+                "price": round(price, 4),
+                "current_price": round(price, 4),
+                "value": round(value, 2),
+                "cost": round(cost, 2),
+                "side": side,
+                "sleeve": _first_str(entry, ("sleeve",), default=""),
+                "strategy": _first_str(entry, ("strategy",), default=""),
+                "plan": _first_str(entry, ("plan",), default=""),
+            }
+
+            stop_price = _to_finite_float(entry.get("stop_price"))
+            if stop_price is not None:
+                pos["stop_price"] = round(stop_price, 4)
+
+            risk_usd = _to_finite_float(entry.get("risk_usd"))
+            if risk_usd is not None:
+                pos["risk_usd"] = round(risk_usd, 2)
+
+            normalized.append(pos)
+
+        return normalized
+
+    def get_recent_orders(self) -> list[dict[str, Any]]:
+        """Fetch and normalize recent orders for duplicate-order checks."""
+        raw = self._call_transport(self.TOOL_GET_RECENT_ORDERS, {})
+        items = self._extract_list(raw, ("orders", "results", "items"), self.TOOL_GET_RECENT_ORDERS)
+
+        normalized: list[dict[str, Any]] = []
+        for entry in items:
+            if not isinstance(entry, dict):
+                raise MCPTransportError(
+                    f"Malformed order entry in {self.TOOL_GET_RECENT_ORDERS}: expected dict."
+                )
+
+            ticker_raw = _first_str(
+                entry,
+                ("ticker", "symbol", "chain_symbol", "underlying_symbol"),
+            )
+            side = _first_str(entry, ("side", "direction", "action")).lower()
+            state = _first_str(entry, ("state", "status"), default="unknown").lower()
+
+            normalized.append(
+                {
+                    "id": _first_str(entry, ("id", "order_id", "ref_id")),
+                    "ticker": ticker_raw.upper(),
+                    "side": side,
+                    "state": state,
+                    "quantity": _first_float(entry, ("quantity", "shares", "qty")),
+                    "notional_usd": _first_float(entry, ("notional_usd", "dollar_amount", "amount")),
+                    "created_at": _first_str(entry, ("created_at", "timestamp", "updated_at")),
+                }
+            )
+
+        return normalized
+
+    def build_account_state(
+        self,
+        *,
+        snapshot: dict[str, Any] | None = None,
+        positions: list[dict[str, Any]] | None = None,
+        new_trades_this_week: int = 0,
+        day_trades_last_5_trading_days: int = 0,
+        recent_loss_sales: Sequence[WashSaleRecord] = (),
+    ) -> AccountState:
+        """Populate ``src.policy.AccountState`` from live snapshot + positions."""
+        acct = snapshot if snapshot is not None else self.get_account_snapshot()
+        pos_list = positions if positions is not None else self.get_positions()
+
+        equity = _to_finite_float(acct.get("equity"))
+        if equity is None:
+            raise MCPTransportError("Snapshot missing numeric 'equity' for AccountState.")
+
+        open_active_risk_usd = 0.0
+        open_active_positions = 0
+        open_experimental_value_usd = 0.0
+
+        for pos in pos_list:
+            sleeve = str(pos.get("sleeve", "")).strip().lower()
+            if sleeve in _ACTIVE_SLEEVES:
+                open_active_positions += 1
+                open_active_risk_usd += _compute_position_risk_usd(pos)
+            elif sleeve in _EXPERIMENTAL_SLEEVES:
+                val = _first_float(pos, ("value", "cost")) or 0.0
+                open_experimental_value_usd += max(0.0, val)
+                open_active_risk_usd += _compute_position_risk_usd(pos)
+
+        return AccountState(
+            equity_usd=round(equity, 2),
+            open_active_risk_usd=round(open_active_risk_usd, 2),
+            open_active_positions=open_active_positions,
+            open_experimental_value_usd=round(open_experimental_value_usd, 2),
+            new_trades_this_week=new_trades_this_week,
+            day_trades_last_5_trading_days=day_trades_last_5_trading_days,
+            recent_loss_sales=tuple(recent_loss_sales),
+        )
+
+    # ------------------------------------------------------------------
+    # Fail-closed write path
+    # ------------------------------------------------------------------
+
+    def execute_order(
+        self,
+        intent: OrderIntent,
+        account: AccountState,
+        order_params: dict[str, Any],
+        *,
+        dry_run: bool = True,
+        policy_engine: PolicyEngine | None = None,
+    ) -> ExecutionResult:
+        """Evaluate, duplicate-check, review, and optionally place an order.
+
+        Strict fail-closed sequence:
+        1. ``PolicyEngine.evaluate(intent, account)`` — abort on any violation.
+        2. Duplicate-order check via ``get_recent_orders()``.
+        3. ``review_equity_order`` / ``review_option_order`` — abort on failure.
+        4. Stop after review if ``dry_run=True`` OR ``not self.live_writes_enabled``.
+        5. Call ``place_equity_order`` / ``place_option_order`` only when all gates pass.
+        """
+        effective_dry_run = bool(dry_run or not self.live_writes_enabled)
+        engine = policy_engine or self.policy_engine
+
+        # 1. Deterministic policy evaluation (never touch MCP if rejected)
+        decision = engine.evaluate(intent, account)
+        if not decision.allowed:
+            reasons = "; ".join(v.message for v in decision.violations)
+            return ExecutionResult(
+                allowed=False,
+                status="rejected_policy",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                error=reasons or "Rejected by PolicyEngine.",
+            )
+
+        # 2. Duplicate-order guard (COUNCIL.md rules 4 & 6)
+        try:
+            recent_orders = self.get_recent_orders()
+        except Exception as exc:  # fail closed on any transport/parse error
+            return ExecutionResult(
+                allowed=False,
+                status="error_transport",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                error=f"Failed to check recent orders before execution: {exc}",
+            )
+
+        duplicate = self._find_duplicate_open_order(intent, recent_orders)
+        if duplicate is not None:
+            dup_id = duplicate.get("id") or "unknown"
+            return ExecutionResult(
+                allowed=False,
+                status="rejected_duplicate",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                error=(
+                    f"Duplicate open order already exists for "
+                    f"{_normalize_ticker(intent.ticker)} {intent.side.lower()} "
+                    f"(order_id={dup_id}, state={duplicate.get('state')})."
+                ),
+            )
+
+        # 3. Mandatory review_*_order BEFORE any place_*_order
+        is_option = intent.instrument in _OPTION_INSTRUMENTS
+        review_tool = (
+            self.TOOL_REVIEW_OPTION_ORDER if is_option else self.TOOL_REVIEW_EQUITY_ORDER
+        )
+        place_tool = (
+            self.TOOL_PLACE_OPTION_ORDER if is_option else self.TOOL_PLACE_EQUITY_ORDER
+        )
+        params_copy = dict(order_params)
+
+        try:
+            review_resp = self._call_transport(review_tool, params_copy)
+        except Exception as exc:
+            return ExecutionResult(
+                allowed=False,
+                status="error_review",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                error=f"{review_tool} failed: {exc}",
+            )
+
+        review_err = _extract_response_error(review_resp)
+        if review_err is not None:
+            return ExecutionResult(
+                allowed=False,
+                status="rejected_review",
+                dry_run=effective_dry_run,
+                policy_decision=decision,
+                review_response=review_resp if isinstance(review_resp, dict) else None,
+                error=review_err,
+            )
+
+        # 4. Dry-run / live-writes-disabled stop
+        if effective_dry_run:
+            return ExecutionResult(
+                allowed=True,
+                status="dry_run_reviewed",
+                dry_run=True,
+                policy_decision=decision,
+                review_response=review_resp,
+                place_response=None,
+                error=None,
+            )
+
+        # 5. Live placement (only reachable when dry_run=False AND live_writes_enabled=True)
+        try:
+            place_resp = self._call_transport(place_tool, params_copy)
+        except Exception as exc:
+            return ExecutionResult(
+                allowed=False,
+                status="error_place",
+                dry_run=False,
+                policy_decision=decision,
+                review_response=review_resp,
+                place_response=None,
+                error=f"{place_tool} failed: {exc}",
+            )
+
+        place_err = _extract_response_error(place_resp)
+        if place_err is not None:
+            return ExecutionResult(
+                allowed=False,
+                status="rejected_place",
+                dry_run=False,
+                policy_decision=decision,
+                review_response=review_resp,
+                place_response=place_resp if isinstance(place_resp, dict) else None,
+                error=place_err,
+            )
+
+        return ExecutionResult(
+            allowed=True,
+            status="placed",
+            dry_run=False,
+            policy_decision=decision,
+            review_response=review_resp,
+            place_response=place_resp,
+            error=None,
+        )
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _call_transport(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+        try:
+            return self.transport.call_tool(tool_name, arguments)
+        except MCPTransportError:
+            raise
+        except Exception as exc:
+            raise MCPTransportError(
+                f"Transport error calling {tool_name!r}: {exc}"
+            ) from exc
+
+    @staticmethod
+    def _extract_list(raw: Any, keys: Sequence[str], tool_name: str) -> list[Any]:
+        if isinstance(raw, list):
+            return raw
+        if isinstance(raw, dict):
+            for key in keys:
+                if key in raw and isinstance(raw[key], list):
+                    return raw[key]
+        raise MCPTransportError(
+            f"Expected list or dict containing {keys} from {tool_name}, "
+            f"got {type(raw).__name__}"
+        )
+
+    @staticmethod
+    def _find_duplicate_open_order(
+        intent: OrderIntent,
+        recent_orders: Sequence[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        target_symbol = _normalize_ticker(intent.ticker)
+        target_side = intent.side.strip().lower()
+
+        for order in recent_orders:
+            state = str(order.get("state", "")).strip().lower()
+            if state not in _OPEN_ORDER_STATES:
+                continue
+            order_symbol = _normalize_ticker(str(order.get("ticker", "")))
+            order_side = str(order.get("side", "")).strip().lower()
+            if order_symbol == target_symbol and order_side == target_side:
+                return order
+        return None
