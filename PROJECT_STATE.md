@@ -1,7 +1,7 @@
 # PROJECT_STATE.md — Trading Council v3
 
 Canonical 1-page project state owned by NeurOs Lead (strictly <= 80 lines).
-Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` | Active Epic: `NEU-187`
+Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` | Completed Epic: `NEU-187` (Trading Council v3 DONE)
 
 ## 1. Completed Milestones
 - **v1 Core Engine & Live DBOS Scheduler** (`df78c1c`, `9f5d4ce`): `src/policy.py`, `src/reconciler.py`, `src/scorer.py`, 4 workflows, `scheduler.py`.
@@ -21,6 +21,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v3 Hardening (`NEU-203`, review `NEU-217` APPROVED, merged `2af5fe3`)**: Hardened `src/deliberation/ic_models.py` (`_validate_citations` null tolerance when `allow_empty=True`, strict `prior_version` range validation in `build_revision_prompt`; `tests/test_ic_models.py`; `332 passed`).
 - **v3 Slice 5 (`NEU-196` + safety fixes `NEU-216`, review `NEU-218` APPROVED, merged `06dc5d7`)**: Fail-Closed Auto-Execution Pipeline (`src/execution/auto_executor.py`, `workflows/daily_council_pass.py`, `src/connectors/robinhood_mcp.py`, `tests/test_auto_execution.py`; `353 passed`).
 - **v3 Slice 7B (`NEU-219`, review `NEU-220` APPROVED, merged `502fae6`)**: Full v3 E2E Verification Suite (`tests/test_v3_ic_e2e.py`; 9 E2E tests covering desk failover, citations, multi-round `OPEN -> REVISE -> v2 -> APPROVE`, fail-closed auto-execution, Web UI/API, and domain isolation; `362 passed`).
+- **v3 Slice 7A (`NEU-197`, review `NEU-221` APPROVED, merged `95ca953`)**: DBOS Durable Schedules & Origination/Post-Mortem Workflows (`workflows/daily_ic_origination.py`, `workflows/twice_weekly_report.py`, `workflows/_neuros_compat.py`, `neuros.yaml`, `scheduler.py`, `run.py`, `tests/test_scheduler.py`, `tests/test_v3_schedules_workflows.py`; full standalone suite `383 passed`).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (immutable `COUNCIL.md` hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -31,7 +32,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - `src/deliberation/{providers,engine,ic_models,ic_engine}.py`: `CLIProviderRunner`, `DeliberationEngine`, `TradeProposal`, `CritiqueVote`; v3 IC models (`InvestmentMemo`, `RedTeamReply`, `RoundEvaluation`, anti-spoofing parsers, prompt builders, `evaluate_round_consensus`) + `InvestmentCommitteeEngine` (Stage 1 origination, Stage 2 peer red-team, Stage 3 iterative revision loop up to 3 rounds, failover `desk_runs`, `ic_memory`).
 - `src/execution/auto_executor.py`: `is_live_execution_enabled` (`TRADING_COUNCIL_LIVE_EXECUTION=1`, default dry-run), `memo_to_order_intent`, `memo_to_order_params`, `AutoExecutionPipeline`, `AutoExecutionOutcome` (fail-closed `PolicyEngine` + live `agentic_allowed` check + duplicate-order check + `review_*` -> `place_*`, wired into `workflows/daily_council_pass.py`).
 - `src/web/{server.py,static/index.html}`: `CouncilWebServer`, `CouncilRequestHandler` (v2 `/api/sessions*` + v3 `/api/threads`, `/api/threads/<id>`, `POST /api/threads/trigger`, `POST /api/threads/<id>/challenge`, isolated `ic_trigger_coordinator`), and v3 IC Research Threads UI (memo v1..v3 diffs, cited peer red-team replies, desk/provider badges, policy/execution receipts, CIO challenge/veto, legacy sessions view).
-- `workflows/*.py`, `workflows/_neuros_compat.py`, `run.py`, `scheduler.py`, `neuros.yaml`.
+- `workflows/daily_ic_origination.py`, `workflows/daily_council_pass.py`, `workflows/twice_weekly_report.py` (+ `ic_memory` post-mortems), `workflows/_neuros_compat.py`, `run.py` (`daily-ic-origination` CLI), `scheduler.py` (5 DBOS schedules in `America/Los_Angeles`), `neuros.yaml`.
 
 ## 3. Architectural Decisions & Conventions
 - **Domain Isolation:** `src/` MUST have zero `neuros` imports.
@@ -40,8 +41,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **Workflow Branching:** All work in `/paperclip/neuros/trading-council` on isolated feature branches off `main`; every slice requires `NeurOs Reviewer` approval + `pytest` before merge.
 
 ## 4. Known Issues / Hardening Follow-ups
-- `scheduler.py:456` imports `neuros.runtime.ApprovalRejected` directly instead of `workflows/_neuros_compat.py` (causes 2 failures in `test_scheduler.py` without `neuros` pkg); fixed in Slice 7A (`NEU-197`).
+- None open. All v3 review hardening items (`NEU-199`, `NEU-203`, `NEU-206`, `NEU-208`, `NEU-210`, `NEU-216`) and legacy `scheduler.py` `ApprovalRejected` compat fix (`NEU-197`) are merged and verified (`383 passed`).
 
-## 5. Active / Next Milestone — Trading Council v3 (`NEU-187`)
-- **Active (`in_progress`, final slice):** `NEU-197` (Slice 7A: DBOS Durable Schedules & Origination/Post-Mortem Workflows — `workflows/daily_ic_origination.py`, `workflows/twice_weekly_report.py`, `neuros.yaml`, `scheduler.py`, `tests/test_scheduler.py`).
-- **Next:** Verify independent `NeurOs Reviewer` approval for `NEU-197`, merge to `main`, run full standalone pytest suite (including `tests/test_scheduler.py`), and close Epic `NEU-187`.
+## 5. Active / Next Milestone
+- **Trading Council v3 (`NEU-187`) — COMPLETE:** All 7 slices + hardening merged to `main` (`95ca953`), `0` `neuros` imports in `src/`, `src/policy.py` strictly unchanged/fail-closed, `383 passed` in full standalone pytest suite (`--ignore=tests/test_workflows.py`). Ready for next owner-directed milestone or live `neuros-cloud` deployment.
