@@ -16,6 +16,22 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - exercised when neuros is absent
     _real_neuros = None
 
+try:
+    from neuros.runtime import ApprovalRejected
+except (ModuleNotFoundError, ImportError):  # pragma: no cover - exercised when neuros is absent
+
+    class ApprovalRejected(Exception):
+        """Fallback exception matching ``neuros.runtime.ApprovalRejected``."""
+
+        def __init__(
+            self,
+            message: str = "Approval rejected",
+            *,
+            paperclip_issue_id: str | None = None,
+        ) -> None:
+            super().__init__(message)
+            self.paperclip_issue_id = paperclip_issue_id
+
 
 class _StandaloneNeuros:
     """Minimal local fallback matching the neuros SDK primitives used in workflows."""

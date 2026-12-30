@@ -21,16 +21,18 @@ COMPOSE_PATH = REPO_ROOT / "deploy" / "docker-compose.trading-council.yaml"
 
 
 class TestManifestLoading:
-    def test_loads_all_four_scheduled_workflows(self):
+    def test_loads_all_five_scheduled_workflows(self):
         app_name, specs = scheduler.load_manifest_schedules(MANIFEST_PATH)
         assert app_name == "trading-council"
         by_name = {s.name: s for s in specs}
         assert set(by_name.keys()) == {
+            "daily-ic-origination",
             "reconciliation-audit",
             "daily-council-pass",
             "twice-weekly-report",
             "exit-coverage-check",
         }
+        assert by_name["daily-ic-origination"].schedule == "0 7 * * 1-5"
         assert by_name["reconciliation-audit"].schedule == "45 * * * *"
         assert by_name["daily-council-pass"].schedule == "31 10 * * 1-5"
         assert by_name["twice-weekly-report"].schedule == "52 5 * * 1,4"
@@ -138,7 +140,7 @@ class TestDatabaseUrlResolution:
 
 
 class TestDryRunMode:
-    def test_dry_run_summary_reports_all_four_workflows_and_redacts_url(self):
+    def test_dry_run_summary_reports_all_five_workflows_and_redacts_url(self):
         fixed_now = datetime(2026, 12, 19, 14, 0, 0, tzinfo=timezone.utc)
         report = scheduler.dry_run_summary(
             manifest_path=MANIFEST_PATH,
@@ -147,7 +149,7 @@ class TestDryRunMode:
         )
         assert report["mode"] == "dry_run"
         assert report["ok"] is True
-        assert report["workflow_count"] == 4
+        assert report["workflow_count"] == 5
         assert report["missing_required_workflows"] == []
         assert report["database_url"] == "postgresql://paperclip:***@db:5432/neuros"
         assert "topsecret" not in json.dumps(report)
@@ -170,11 +172,11 @@ class TestDryRunMode:
         assert proc.returncode == 0, proc.stderr
         payload = json.loads(proc.stdout)
         assert payload["ok"] is True
-        assert payload["workflow_count"] == 4
+        assert payload["workflow_count"] == 5
 
 
 class TestDBOSOnceAndLiveModes:
-    def test_once_registers_all_four_schedules_and_executes_subset(
+    def test_once_registers_all_five_schedules_and_executes_subset(
         self, tmp_path: Path, monkeypatch
     ):
         monkeypatch.setenv("NEUROS_OFFLINE", "1")
@@ -182,7 +184,7 @@ class TestDBOSOnceAndLiveModes:
         report = scheduler.run_once(
             manifest_path=MANIFEST_PATH,
             database_url=db_url,
-            workflows=["exit-coverage-check", "daily-council-pass"],
+            workflows=["daily-ic-origination", "exit-coverage-check", "daily-council-pass"],
         )
         assert report["ok"] is True
         assert report["mode"] == "once"
@@ -194,13 +196,19 @@ class TestDBOSOnceAndLiveModes:
             assert entry["cron_timezone"] == "America/Los_Angeles"
             assert entry["automatic_backfill"] is False
 
-        assert set(report["results"].keys()) == {"exit-coverage-check", "daily-council-pass"}
+        assert set(report["results"].keys()) == {
+            "daily-ic-origination",
+            "exit-coverage-check",
+            "daily-council-pass",
+        }
+        assert report["results"]["daily-ic-origination"]["status"] == "completed"
+        assert report["results"]["daily-ic-origination"]["kind"] == "ic-origination"
         assert report["results"]["exit-coverage-check"]["status"] == "completed"
         assert report["results"]["exit-coverage-check"]["kind"] == "alert"
         assert report["results"]["daily-council-pass"]["status"] == "completed"
         assert report["results"]["daily-council-pass"]["kind"] == "council-pass"
 
-    def test_once_cli_runs_all_four_workflows_end_to_end(self, tmp_path: Path):
+    def test_once_cli_runs_all_five_workflows_end_to_end(self, tmp_path: Path):
         db_url = f"sqlite:///{tmp_path / 'dbos_cli_once.sqlite'}"
         env = os.environ.copy()
         env["NEUROS_OFFLINE"] = "1"
@@ -218,7 +226,7 @@ class TestDBOSOnceAndLiveModes:
         json_start = proc.stdout.index("{")
         payload = json.loads(proc.stdout[json_start:])
         assert payload["ok"] is True
-        assert len(payload["registered_schedules"]) == 4
+        assert len(payload["registered_schedules"]) == 5
         assert set(payload["results"].keys()) == set(scheduler.REQUIRED_WORKFLOWS)
         for wf_name, res in payload["results"].items():
             assert res["status"] in ("completed", "waiting_approval"), (wf_name, res)
