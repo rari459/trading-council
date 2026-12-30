@@ -254,6 +254,27 @@ def test_list_threads_and_status_filter(tmp_path) -> None:
         assert filtered_lower["count"] == 1
         assert filtered_lower["threads"][0]["thread_id"] == ids["msft"]
 
+        # Filter by symbol (case-insensitive normalization supported)
+        status, _hdrs, by_symbol = _http_json(base_url, "/api/threads?symbol=nvda")
+        assert status == 200
+        assert by_symbol["count"] == 1
+        assert by_symbol["threads"][0]["thread_id"] == ids["nvda"]
+
+        # Combined status + symbol filtering (matching and non-matching)
+        status, _hdrs, combined_match = _http_json(
+            base_url, "/api/threads?status=in_revision&symbol=nvda"
+        )
+        assert status == 200
+        assert combined_match["count"] == 1
+        assert combined_match["threads"][0]["thread_id"] == ids["nvda"]
+
+        status, _hdrs, combined_miss = _http_json(
+            base_url, "/api/threads?status=KILLED&symbol=nvda"
+        )
+        assert status == 200
+        assert combined_miss["count"] == 0
+        assert combined_miss["threads"] == []
+
         # Limit parameter
         status, _hdrs, limited = _http_json(base_url, "/api/threads?limit=2")
         assert status == 200
@@ -501,6 +522,93 @@ def test_thread_challenge_comment_and_veto_transitions_to_killed(tmp_path) -> No
         status, _hdrs, killed_list = _http_json(base_url, "/api/threads?status=KILLED")
         assert status == 200
         assert tid in {t["thread_id"] for t in killed_list["threads"]}
+    store.close()
+
+
+def test_thread_challenge_rejects_veto_on_executed_thread_but_allows_comment(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'executed_challenge.db'}")
+    with _running_server(store) as (_server, base_url):
+        original_policy_audit = {
+            "allowed": True,
+            "kill_switch_level": "normal",
+            "violations": [],
+        }
+        tid = store.create_thread(
+            title="AAPL Earnings Drift",
+            originating_desk="fundamental_balance_sheet",
+            memo_kind="trade_pick",
+            symbol="AAPL",
+            status="EXECUTED",
+            current_round=2,
+            policy_audit=original_policy_audit,
+            execution_audit={"dry_run": False, "status": "filled", "order_id": "ord-123"},
+            thread_id="thread-aapl-exec",
+        )
+        rev1 = store.save_memo_revision(
+            thread_id=tid,
+            version_num=1,
+            desk_id="fundamental_balance_sheet",
+            memo_kind="trade_pick",
+            thesis="Services margin expansion supports breakout.",
+            evidence=[{"tool": "get_financials", "summary": "Gross margin +120bps YoY"}],
+            trade_params={"side": "buy", "entry": 225.0, "stop": 215.0, "target": 245.0},
+            bear_case="China iPhone unit softness.",
+            revision_id="rev-aapl-v1",
+        )
+        store.save_thread_reply(
+            thread_id=tid,
+            round_num=1,
+            desk_id="risk_red_team",
+            verdict="APPROVE",
+            revision_id=rev1,
+            confidence=0.88,
+            rationale="Risk/reward and liquidity checks pass.",
+            reply_id="rep-aapl-1",
+        )
+
+        # Veto on already-EXECUTED thread -> 409 Conflict, no mutations
+        status, headers, err = _http_json(
+            base_url,
+            f"/api/threads/{tid}/challenge",
+            method="POST",
+            payload={
+                "action": "veto",
+                "body": "Trying to veto after execution.",
+                "author": "CIO",
+            },
+        )
+        assert status == 409
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert "error" in err
+        assert "executed" in err["error"].lower()
+
+        # Verify status, policy_audit, and replies are completely unchanged
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert detail["status"] == "EXECUTED"
+        assert detail["policy_audit"] == original_policy_audit
+        assert len(detail["replies"]) == 1
+        assert detail["replies"][0]["reply_id"] == "rep-aapl-1"
+
+        # Comment on EXECUTED thread still succeeds as a post-trade CIO note
+        status, _hdrs, comment_resp = _http_json(
+            base_url,
+            f"/api/threads/{tid}/challenge",
+            method="POST",
+            payload={
+                "action": "comment",
+                "body": "Post-trade note: monitor post-close guidance.",
+                "author": "CIO",
+            },
+        )
+        assert status == 200
+        assert comment_resp["ok"] is True
+        assert comment_resp["action"] == "comment"
+        assert comment_resp["verdict"] == "CIO_COMMENT"
+        assert comment_resp["status"] == "EXECUTED"
+        assert len(comment_resp["thread"]["replies"]) == 2
+        assert comment_resp["thread"]["replies"][-1]["verdict"] == "CIO_COMMENT"
+        assert comment_resp["thread"]["policy_audit"] == original_policy_audit
     store.close()
 
 
