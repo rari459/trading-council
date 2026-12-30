@@ -1,0 +1,45 @@
+[Unit]
+Description=Trading Council v2 Discussion Board Web API & UI
+Documentation=https://github.com/rari459/trading-council
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=neuros
+Group=neuros
+WorkingDirectory=/paperclip/neuros/trading-council
+Environment=PYTHONUNBUFFERED=1
+Environment=TRADING_COUNCIL_UI_HOST=127.0.0.1
+Environment=TRADING_COUNCIL_UI_PORT=33107
+EnvironmentFile=-/etc/neuros/trading-council.env
+ExecStart=/opt/neuros/venv/bin/python3 -m src.web.server --host 127.0.0.1 --port 33107
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardened sandboxing directives
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/paperclip/neuros/trading-council/journal /paperclip/neuros/trading-council/.neuros
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

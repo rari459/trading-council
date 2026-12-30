@@ -1,4 +1,5 @@
-# Docker Compose service snippet for the Trading Council live DBOS cron scheduler.
+# Docker Compose service snippet for the Trading Council live DBOS cron scheduler
+# and the Trading Council v2 Discussion Board Web API & UI.
 #
 # Usage alongside the NeurOs stack compose.yaml (which defines the `db` Postgres 17
 # service with the `neuros` database created by deploy/dbos/init-db.sql):
@@ -11,10 +12,11 @@
 # Optional environment variables:
 #   TRADING_COUNCIL_IMAGE     Container image with Python 3.13, dbos, and neuros installed
 #   TRADING_COUNCIL_REPO_DIR  Host path to the trading-council repo (default: .)
+#   TRADING_COUNCIL_UI_PORT   Host loopback port for the Discussion Board UI (default: 33107)
 #   PAPERCLIP_API_URL         Paperclip API base URL for inbox/approval surfacing
 #   PAPERCLIP_API_KEY         Paperclip bearer token (optional; omit for offline/local)
 #   NEUROS_OFFLINE            Set to "1" to run without Paperclip API calls (default: "0")
-#   LOG_LEVEL                 Scheduler log verbosity (default: "INFO")
+#   LOG_LEVEL                 Service log verbosity (default: "INFO")
 
 services:
   trading-council-scheduler:
@@ -43,6 +45,41 @@ services:
       timeout: 15s
       retries: 3
       start_period: 15s
+
+  trading-council-ui:
+    image: ${TRADING_COUNCIL_IMAGE:-neuros-trading-council:latest}
+    working_dir: /app
+    command: ["python", "-m", "src.web.server", "--host", "0.0.0.0", "--port", "33107"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TRADING_COUNCIL_UI_PORT:-33107}:33107"
+    environment:
+      NEUROS_DBOS_URL: postgresql://paperclip:${NEUROS_DB_PASSWORD:?Set NEUROS_DB_PASSWORD}@db:5432/neuros
+      DATABASE_URL: postgresql://paperclip:${NEUROS_DB_PASSWORD:?Set NEUROS_DB_PASSWORD}@db:5432/neuros
+      COUNCIL_DATABASE_URL: postgresql://paperclip:${NEUROS_DB_PASSWORD:?Set NEUROS_DB_PASSWORD}@db:5432/neuros
+      TRADING_COUNCIL_UI_HOST: "0.0.0.0"
+      TRADING_COUNCIL_UI_PORT: "33107"
+      TZ: America/Los_Angeles
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${TRADING_COUNCIL_REPO_DIR:-.}:/app
+      - trading-council-state:/app/.neuros
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; resp = urllib.request.urlopen('http://127.0.0.1:33107/health', timeout=5); assert resp.status == 200",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
 volumes:
   trading-council-state:
