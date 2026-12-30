@@ -292,6 +292,151 @@ def _run_deliberation_pass(
             active_store.close()
 
 
+def _has_active_v3_threads(store: Any | None) -> bool:
+    """Return True if store contains any OPEN, IN_REVISION, or CONSENSUS_APPROVED v3 threads."""
+    if store is None or not hasattr(store, "list_threads"):
+        return False
+    for status in ("OPEN", "IN_REVISION", "CONSENSUS_APPROVED"):
+        try:
+            if store.list_threads(status=status, limit=1):
+                return True
+        except Exception:
+            return False
+    return False
+
+
+def _run_v3_ic_execution_pass(
+    *,
+    resolved_date: str,
+    positions_data: dict[str, Any],
+    policy_result: dict[str, Any],
+    live_sync: bool = False,
+    db_url: str | None = None,
+    connector: Any | None = None,
+    store: Any | None = None,
+    ic_engine: Any | None = None,
+    auto_executor: Any | None = None,
+) -> dict[str, Any]:
+    """Run v3 IC revision loop (for open/in-revision threads) + fail-closed auto-execution."""
+    from src.connectors.robinhood_mcp import RobinhoodMCPConnector
+    from src.council_store import CouncilStore
+    from src.execution.auto_executor import AutoExecutionPipeline, is_live_execution_enabled
+
+    owns_store = False
+    active_store = store
+    if active_store is None:
+        if auto_executor is not None and getattr(auto_executor, "store", None) is not None:
+            active_store = auto_executor.store
+        elif ic_engine is not None and getattr(ic_engine, "store", None) is not None:
+            active_store = ic_engine.store
+        else:
+            active_store = CouncilStore(dsn=resolve_db_url(db_url))
+            active_store.init_schema()
+            owns_store = True
+
+    try:
+        # 1. Advance OPEN / IN_REVISION threads when an IC engine is supplied
+        v3_revisions: list[dict[str, Any]] = []
+        if ic_engine is not None:
+            pending_threads = (
+                active_store.list_threads(status="OPEN", limit=50)
+                + active_store.list_threads(status="IN_REVISION", limit=50)
+            )
+            seen_ids: set[str] = set()
+            for thread in pending_threads:
+                tid = thread["thread_id"]
+                if tid in seen_ids:
+                    continue
+                seen_ids.add(tid)
+                rounds = ic_engine.run_revision_loop(tid, run_date=resolved_date)
+                final_detail = active_store.get_thread_detail(tid)
+                v3_revisions.append(
+                    {
+                        "thread_id": tid,
+                        "rounds_run": len(rounds),
+                        "final_status": (
+                            final_detail["status"] if final_detail else thread["status"]
+                        ),
+                    }
+                )
+
+        # 2. Fail-closed auto-execution for CONSENSUS_APPROVED threads
+        live_env_enabled = is_live_execution_enabled()
+        active_connector = connector
+        if active_connector is None and auto_executor is None and (live_sync or live_env_enabled):
+            active_connector = RobinhoodMCPConnector(live_writes_enabled=live_env_enabled)
+
+        pipeline = auto_executor or AutoExecutionPipeline(
+            store=active_store,
+            connector=active_connector,
+        )
+
+        account_state = build_account_state_from_snapshot(
+            positions_data,
+            connector=active_connector if live_sync else None,
+        )
+
+        raw_account = positions_data.get("account")
+        live_synced = bool(
+            (positions_data.get("sync_meta") or {}).get("live_synced", False)
+        )
+        account_snapshot: dict[str, Any] | None = None
+        if isinstance(raw_account, dict) and (live_synced or pipeline.connector is None):
+            account_snapshot = dict(raw_account)
+
+        try:
+            trade_date = date.fromisoformat(resolved_date)
+        except ValueError:
+            trade_date = date.today()
+
+        outcomes = pipeline.execute_approved_threads(
+            account_state,
+            account_snapshot=account_snapshot,
+            trade_date=trade_date,
+        )
+
+        v3_executions = [o.to_dict() for o in outcomes]
+        action_items = [
+            {
+                "thread_id": o.thread_id,
+                "symbol": o.symbol,
+                "memo_kind": o.memo_kind,
+                "status": o.status,
+                "thread_status": o.thread_status,
+                "dry_run": o.dry_run,
+            }
+            for o in outcomes
+        ]
+        dry_run = not pipeline.live_execution_enabled
+        sync_meta = positions_data.get("sync_meta") or {
+            "source": "data.json",
+            "live_synced": False,
+            "error": None,
+        }
+        executed_count = sum(1 for o in outcomes if o.thread_status == "EXECUTED")
+        summary = (
+            f"Daily council pass {resolved_date} (v3 IC): "
+            f"{len(v3_revisions)} thread(s) revised, "
+            f"{len(outcomes)} approved thread(s) evaluated, "
+            f"{executed_count} executed (dry_run={dry_run})."
+        )
+        return {
+            "date": resolved_date,
+            "summary": summary,
+            "flags": policy_result.get("flags", []),
+            "positions_reviewed": len(positions_data.get("positions", [])),
+            "action_items": action_items,
+            "v3_revisions": v3_revisions,
+            "v3_executions": v3_executions,
+            "dry_run": dry_run,
+            "live_synced": bool(sync_meta.get("live_synced", False)),
+            "sync_meta": sync_meta,
+        }
+    finally:
+        if owns_store:
+            active_store.close()
+
+
 _PASS_SCHEMA = {
     "type": "object",
     "required": ["date", "summary", "flags", "positions_reviewed", "action_items"],
@@ -319,6 +464,9 @@ def run_daily_council_pass(
     engine: Any | None = None,
     providers: Any | None = None,
     trigger_source: str = "daily-council-pass",
+    v3_mode: bool = False,
+    ic_engine: Any | None = None,
+    auto_executor: Any | None = None,
 ) -> dict[str, Any]:
     """Weekday 10:31 PT council pass.
 
@@ -330,6 +478,11 @@ def run_daily_council_pass(
     optional live Robinhood MCP sync -> deterministic policy check ->
     3-round ``DeliberationEngine`` -> ``CouncilStore`` persistence ->
     dry-run (default) or opt-in live ``RobinhoodMCPConnector`` execution.
+
+    v3 IC revision + auto-execution mode (``v3_mode=True``, ``ic_engine`` /
+    ``auto_executor`` provided, or active v3 threads present in ``store``):
+    advances open/in-revision IC threads and runs fail-closed
+    ``AutoExecutionPipeline`` on ``CONSENSUS_APPROVED`` threads.
     """
     resolved_date = run_date or date.today().isoformat()
 
@@ -356,6 +509,13 @@ def run_daily_council_pass(
         args=[positions_data],
     )
 
+    run_v3 = bool(
+        v3_mode
+        or ic_engine is not None
+        or auto_executor is not None
+        or _has_active_v3_threads(store)
+    )
+
     if deliberate or engine is not None:
         draft: dict = neuros.step(
             "run-deliberation",
@@ -378,6 +538,49 @@ def run_daily_council_pass(
             "date": resolved_date,
             "session_id": draft["session_id"],
             "deliberated": True,
+            "dry_run": draft["dry_run"],
+            "live_synced": draft["live_synced"],
+        }
+        if run_v3:
+            v3_result: dict = neuros.step(
+                "run-v3-ic-execution",
+                fn=lambda: _run_v3_ic_execution_pass(
+                    resolved_date=resolved_date,
+                    positions_data=positions_data,
+                    policy_result=policy_result,
+                    live_sync=live_sync,
+                    db_url=db_url,
+                    connector=connector,
+                    store=store,
+                    ic_engine=ic_engine,
+                    auto_executor=auto_executor,
+                ),
+                args=[],
+            )
+            draft["v3_ic"] = v3_result
+            draft["action_items"] = list(draft.get("action_items") or []) + list(
+                v3_result.get("action_items") or []
+            )
+            metadata["v3_ic"] = True
+    elif run_v3:
+        draft = neuros.step(
+            "run-v3-ic-execution",
+            fn=lambda: _run_v3_ic_execution_pass(
+                resolved_date=resolved_date,
+                positions_data=positions_data,
+                policy_result=policy_result,
+                live_sync=live_sync,
+                db_url=db_url,
+                connector=connector,
+                store=store,
+                ic_engine=ic_engine,
+                auto_executor=auto_executor,
+            ),
+            args=[],
+        )
+        metadata = {
+            "date": resolved_date,
+            "v3_ic": True,
             "dry_run": draft["dry_run"],
             "live_synced": draft["live_synced"],
         }
