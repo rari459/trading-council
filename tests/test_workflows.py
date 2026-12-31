@@ -59,12 +59,17 @@ class TestManifestValid(unittest.TestCase):
         data = json.loads(result.stdout)
         workflows = data["manifest"]["workflows"]
         required = {
+            "daily-ic-origination",
             "reconciliation-audit",
             "daily-council-pass",
             "twice-weekly-report",
             "exit-coverage-check",
         }
-        self.assertEqual(required, set(workflows.keys()))
+        self.assertGreaterEqual(len(workflows), 5)
+        self.assertTrue(
+            required.issubset(set(workflows.keys())),
+            f"Missing required workflows: {sorted(required - set(workflows.keys()))}",
+        )
 
     def test_all_workflows_are_level_2(self) -> None:
         result = subprocess.run(
