@@ -27,10 +27,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, timezone
-import math
 from typing import Any, Callable, Mapping
 from zoneinfo import ZoneInfo
 
+from src.connectors.portfolio_sync import build_account_state_from_snapshot
 from src.council_store import CouncilStore
 from src.deliberation.ic_engine import InvestmentCommitteeEngine
 from src.deliberation.ic_models import DEFAULT_MAX_ROUNDS
@@ -173,12 +173,19 @@ class ThreadEventDispatcher:
         if isinstance(portfolio_snapshot, Mapping):
             raw_account = portfolio_snapshot.get("account")
             if isinstance(raw_account, Mapping):
-                for key in ("equity_usd", "equity", "portfolio_equity"):
-                    val = raw_account.get(key)
-                    if val is not None and not isinstance(val, bool):
-                        equity_val = float(val)
-                        if math.isfinite(equity_val) and equity_val >= 0:
-                            return AccountState(equity_usd=equity_val)
+                normalized_account = dict(raw_account)
+                if normalized_account.get("equity") is None:
+                    for key in ("equity_usd", "portfolio_equity", "total_equity", "total"):
+                        val = normalized_account.get(key)
+                        if val is not None and not isinstance(val, bool):
+                            normalized_account["equity"] = val
+                            break
+                normalized_snapshot = dict(portfolio_snapshot)
+                normalized_snapshot["account"] = normalized_account
+                return build_account_state_from_snapshot(
+                    normalized_snapshot,
+                    connector=getattr(self.auto_executor, "connector", None),
+                )
 
         raise ValueError(
             "account_state_fn is required when auto_executor is configured for consensus_approved events"
@@ -325,7 +332,7 @@ class ThreadEventDispatcher:
         payload: Mapping[str, Any],
     ) -> tuple[str, tuple[str, ...], int, dict[str, Any]]:
         thread_id = str(event["thread_id"])
-        event_type = str(event["event_type"])
+        event_type = str(event.get("event_type") or "").strip().lower()
         event_round = int(event.get("round_num") or 1)
 
         detail = self.store.get_thread_detail(thread_id)
@@ -395,17 +402,30 @@ class ThreadEventDispatcher:
         now: datetime | None = None,
     ) -> tuple[str, tuple[str, ...], int, dict[str, Any]]:
         thread_id = str(event["thread_id"])
+        event_round = int(event.get("round_num") or 1)
         detail = self.store.get_thread_detail(thread_id)
         if detail is None:
             raise KeyError(f"Unknown research thread_id: {thread_id!r}")
 
         status = str(detail.get("status") or "")
+        current_round = int(detail.get("current_round") or 1)
         if status != "CONSENSUS_APPROVED":
             return (
                 "execution_skipped_ineligible_status",
                 (),
                 0,
                 {"thread_status": status},
+            )
+        if current_round > event_round:
+            return (
+                "execution_skipped_stale_round",
+                (),
+                0,
+                {
+                    "thread_status": status,
+                    "current_round": current_round,
+                    "event_round": event_round,
+                },
             )
 
         if not is_us_equity_market_open(now=now):
