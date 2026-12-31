@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -337,3 +340,307 @@ class TestDockerComposeSnippet:
         assert "${NEUROS_DB_PASSWORD" in env["NEUROS_DBOS_URL"]
         assert env["TZ"] == "America/Los_Angeles"
         assert svc["healthcheck"]["test"] == ["CMD", "python", "scheduler.py", "--dry-run"]
+
+
+class TestThreadEventPollerConfig:
+    def test_resolve_event_poll_seconds_defaults_clamping_and_disable(self):
+        assert scheduler.DEFAULT_EVENT_POLL_SECONDS == 20.0
+        assert scheduler.resolve_event_poll_seconds(env={}) == 20.0
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                env={scheduler.EVENT_POLL_ENV_VAR: "15"}
+            )
+            == 15.0
+        )
+        # Explicit arg overrides env
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                explicit_seconds=5.0,
+                env={scheduler.EVENT_POLL_ENV_VAR: "15"},
+            )
+            == 5.0
+        )
+        # Positive values below minimum clamp up to MIN_EVENT_POLL_SECONDS (1.0)
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                explicit_seconds=0.25,
+                env={},
+            )
+            == scheduler.MIN_EVENT_POLL_SECONDS
+        )
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                env={scheduler.EVENT_POLL_ENV_VAR: "0.1"}
+            )
+            == scheduler.MIN_EVENT_POLL_SECONDS
+        )
+        # 0 disables polling
+        assert scheduler.resolve_event_poll_seconds(explicit_seconds=0, env={}) == 0.0
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                env={scheduler.EVENT_POLL_ENV_VAR: "0"}
+            )
+            == 0.0
+        )
+        # Blank env falls back to default
+        assert (
+            scheduler.resolve_event_poll_seconds(
+                env={scheduler.EVENT_POLL_ENV_VAR: "   "}
+            )
+            == 20.0
+        )
+
+    @pytest.mark.parametrize(
+        "bad_value",
+        [-1.0, -0.01, math.nan, math.inf, -math.inf, True, "abc"],
+    )
+    def test_resolve_event_poll_seconds_rejects_invalid_values(self, bad_value):
+        with pytest.raises(ValueError):
+            scheduler.resolve_event_poll_seconds(explicit_seconds=bad_value, env={})
+
+    def test_cli_rejects_negative_event_poll_seconds(self):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scheduler.py"),
+                "--dry-run",
+                "--event-poll-seconds",
+                "-2",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0
+        assert "must be >= 0" in proc.stderr
+
+
+class TestThreadEventPollerRuntime:
+    def test_poll_once_empty_queue_spends_zero_llm_tokens(self, tmp_path: Path):
+        from src.council_store import CouncilStore
+        from src.deliberation.thread_dispatcher import ThreadEventDispatcher
+
+        store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'empty_queue.sqlite'}")
+        store.init_schema()
+        mock_engine = MagicMock()
+        dispatcher = ThreadEventDispatcher(store=store, ic_engine=mock_engine)
+
+        try:
+            batch = scheduler.run_thread_event_poll_once(dispatcher, max_events=5)
+            assert batch.claimed == 0
+            assert batch.completed == 0
+            assert batch.failed == 0
+            assert batch.desk_calls == 0
+            mock_engine.run_single_peer_reply.assert_not_called()
+            mock_engine.run_single_revision.assert_not_called()
+        finally:
+            store.close()
+
+    def test_poller_polls_on_schedule_and_exits_promptly_on_stop(self):
+        stop_event = threading.Event()
+        calls: list[float] = []
+        three_calls = threading.Event()
+
+        def _poll() -> None:
+            calls.append(time.monotonic())
+            if len(calls) >= 3:
+                three_calls.set()
+
+        thread = scheduler.start_thread_event_poller(
+            stop_event,
+            interval_seconds=0.02,
+            poll_fn=_poll,
+        )
+        assert thread.daemon is True
+        try:
+            assert three_calls.wait(timeout=2.0), f"Expected >=3 polls, got {len(calls)}"
+        finally:
+            stop_event.set()
+            thread.join(timeout=2.0)
+
+        assert not thread.is_alive()
+        assert len(calls) >= 3
+
+    def test_poller_interrupts_long_sleep_immediately_on_stop(self):
+        stop_event = threading.Event()
+        first_poll_done = threading.Event()
+
+        def _poll() -> None:
+            first_poll_done.set()
+
+        thread = scheduler.start_thread_event_poller(
+            stop_event,
+            interval_seconds=60.0,
+            poll_fn=_poll,
+        )
+        try:
+            assert first_poll_done.wait(timeout=2.0)
+            t0 = time.monotonic()
+            stop_event.set()
+            thread.join(timeout=2.0)
+            elapsed = time.monotonic() - t0
+            assert not thread.is_alive()
+            assert elapsed < 1.0
+        finally:
+            stop_event.set()
+            thread.join(timeout=2.0)
+
+    def test_poller_survives_transient_exceptions_and_keeps_polling(self, caplog):
+        stop_event = threading.Event()
+        attempts = 0
+        recovered = threading.Event()
+
+        def _flaky_poll() -> None:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("transient db blip")
+            if attempts >= 3:
+                recovered.set()
+
+        with caplog.at_level("ERROR", logger="trading_council.scheduler"):
+            thread = scheduler.start_thread_event_poller(
+                stop_event,
+                interval_seconds=0.02,
+                poll_fn=_flaky_poll,
+            )
+            try:
+                assert recovered.wait(timeout=2.0), f"Poller stopped at attempt {attempts}"
+            finally:
+                stop_event.set()
+                thread.join(timeout=2.0)
+
+        assert not thread.is_alive()
+        assert attempts >= 3
+        assert "Thread event poller iteration failed" in caplog.text
+
+    def test_poller_drains_pending_thread_events_from_store(self, tmp_path: Path):
+        from src.council_store import CouncilStore
+        from src.deliberation.thread_dispatcher import ThreadEventDispatcher
+
+        store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'events_poller.sqlite'}")
+        store.init_schema()
+        mock_engine = MagicMock()
+        dispatcher = ThreadEventDispatcher(store=store, ic_engine=mock_engine)
+
+        try:
+            # Create a KILLED thread and enqueue a memo_posted event so the
+            # dispatcher drains and completes it deterministically with 0 LLM calls.
+            thread_id = store.create_thread(
+                title="AAPL test",
+                originating_desk="fundamental_balance_sheet",
+                symbol="AAPL",
+                memo_kind="trade_pick",
+                status="KILLED",
+            )
+            event_id = store.enqueue_thread_event(
+                thread_id=thread_id,
+                event_type="memo_posted",
+                target_desk_id="quant_technicals",
+                round_num=1,
+                dedup_key="poller-test-event-1",
+            )
+
+            drained = threading.Event()
+            observed_claimed = 0
+
+            def _poll():
+                nonlocal observed_claimed
+                res = scheduler.run_thread_event_poll_once(dispatcher, max_events=10)
+                if res.claimed > 0:
+                    observed_claimed += res.claimed
+                    drained.set()
+                return res
+
+            stop_event = threading.Event()
+            poller = scheduler.start_thread_event_poller(
+                stop_event,
+                interval_seconds=0.02,
+                poll_fn=_poll,
+            )
+            try:
+                assert drained.wait(timeout=2.0), "Poller did not drain pending event"
+            finally:
+                stop_event.set()
+                poller.join(timeout=2.0)
+
+            assert not poller.is_alive()
+            assert observed_claimed == 1
+            events = store.list_thread_events(thread_id)
+            assert len(events) == 1
+            assert events[0]["event_id"] == event_id
+            assert events[0]["status"] == "done"
+            mock_engine.run_single_peer_reply.assert_not_called()
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("bad_interval", [0, 0.0, -5.0, math.nan, math.inf, True])
+    def test_start_poller_rejects_invalid_interval(self, bad_interval):
+        with pytest.raises(ValueError):
+            scheduler.start_thread_event_poller(
+                threading.Event(),
+                interval_seconds=bad_interval,
+                poll_fn=lambda: None,
+            )
+
+    def test_run_scheduler_starts_and_joins_event_poller_cleanly(
+        self, tmp_path: Path, monkeypatch
+    ):
+        monkeypatch.setenv("NEUROS_OFFLINE", "1")
+        db_url = f"sqlite:///{tmp_path / 'dbos_live_poller.sqlite'}"
+        stop_event = threading.Event()
+        poll_count = 0
+        poller_thread_seen: list[threading.Thread] = []
+
+        def _poll() -> None:
+            nonlocal poll_count
+            poll_count += 1
+            poller_thread_seen.append(threading.current_thread())
+            stop_event.set()
+
+        rc = scheduler.run_scheduler(
+            manifest_path=MANIFEST_PATH,
+            database_url=db_url,
+            stop_event=stop_event,
+            enable_event_poller=True,
+            event_poll_seconds=1.0,
+            poll_fn=_poll,
+        )
+        assert rc == 0
+        assert poll_count >= 1
+        assert poller_thread_seen
+        assert poller_thread_seen[0].name == "thread-event-poller"
+        assert not poller_thread_seen[0].is_alive()
+
+    def test_run_scheduler_respects_poller_disabled_flags(
+        self, tmp_path: Path, monkeypatch
+    ):
+        monkeypatch.setenv("NEUROS_OFFLINE", "1")
+        db_url = f"sqlite:///{tmp_path / 'dbos_live_no_poller.sqlite'}"
+        called = False
+
+        def _poll() -> None:
+            nonlocal called
+            called = True
+
+        for kwargs in (
+            {"enable_event_poller": False},
+            {"enable_event_poller": True, "event_poll_seconds": 0},
+        ):
+            stop_event = threading.Event()
+            timer = threading.Timer(0.25, stop_event.set)
+            timer.start()
+            try:
+                rc = scheduler.run_scheduler(
+                    manifest_path=MANIFEST_PATH,
+                    database_url=db_url,
+                    stop_event=stop_event,
+                    poll_fn=_poll,
+                    **kwargs,
+                )
+                assert rc == 0
+            finally:
+                timer.cancel()
+
+        assert called is False
