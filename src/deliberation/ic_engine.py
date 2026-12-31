@@ -1091,6 +1091,34 @@ class InvestmentCommitteeEngine:
         if detail is None:
             raise KeyError(f"Unknown research thread_id: {thread_id!r}")
 
+        terminal_statuses = ("KILLED", "EXECUTED", "CONSENSUS_APPROVED")
+        status = detail["status"]
+        current_round = int(detail.get("current_round") or 1)
+        if status in terminal_statuses:
+            return {
+                "reply": None,
+                "reply_id": None,
+                "desk_run": None,
+                "citations_saved": 0,
+                "round_complete": False,
+                "evaluation": None,
+                "memory_id": None,
+                "skipped": True,
+                "reason": f"terminal_status:{status}",
+            }
+        if round_num < current_round:
+            return {
+                "reply": None,
+                "reply_id": None,
+                "desk_run": None,
+                "citations_saved": 0,
+                "round_complete": False,
+                "evaluation": None,
+                "memory_id": None,
+                "skipped": True,
+                "reason": f"stale_round:{round_num}<{current_round}",
+            }
+
         revisions = detail.get("revisions") or []
         if not revisions:
             raise ValueError(f"Thread {thread_id!r} has no persisted memo revisions")
@@ -1181,6 +1209,33 @@ class InvestmentCommitteeEngine:
         updated_detail = self.store.get_thread_detail(thread_id)
         if updated_detail is None:
             raise KeyError(f"Unknown research thread_id: {thread_id!r}")
+
+        updated_status = updated_detail["status"]
+        updated_round = int(updated_detail.get("current_round") or 1)
+        if updated_status in terminal_statuses:
+            return {
+                "reply": reply,
+                "reply_id": reply_id,
+                "desk_run": record,
+                "citations_saved": citations_saved,
+                "round_complete": False,
+                "evaluation": None,
+                "memory_id": None,
+                "skipped": True,
+                "reason": f"terminal_status:{updated_status}",
+            }
+        if round_num < updated_round:
+            return {
+                "reply": reply,
+                "reply_id": reply_id,
+                "desk_run": record,
+                "citations_saved": citations_saved,
+                "round_complete": False,
+                "evaluation": None,
+                "memory_id": None,
+                "skipped": True,
+                "reason": f"stale_round:{round_num}<{updated_round}",
+            }
 
         subscriptions = updated_detail.get("subscriptions") or []
         subscribed_peer_ids = [
@@ -1692,6 +1747,7 @@ class InvestmentCommitteeEngine:
             seed=seed,
             ic_memory_limit=ic_memory_limit,
             timeout_seconds=timeout_seconds,
+            emit_events=False,
         )
 
         rounds_by_thread: dict[str, list[RedTeamRoundResult]] = {}
