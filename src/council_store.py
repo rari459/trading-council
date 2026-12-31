@@ -21,13 +21,18 @@ import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 VALID_VOTE_VERDICTS = frozenset({"APPROVE", "REVISE", "REJECT"})
 THREAD_STATUSES = frozenset({"OPEN", "IN_REVISION", "CONSENSUS_APPROVED", "EXECUTED", "KILLED"})
 REPLY_VERDICTS = frozenset({"APPROVE", "REVISE", "REJECT", "CIO_COMMENT", "CIO_VETO"})
 MEMO_KINDS = frozenset({"trade_pick", "strategy"})
 IC_MEMORY_OUTCOMES = frozenset({"WIN", "LOSS", "KILLED", "LESSON"})
+SUBSCRIPTION_ROLES = frozenset({"author", "peer", "specialist"})
+THREAD_EVENT_TYPES = frozenset(
+    {"memo_posted", "peer_replied", "revision_requested", "cio_challenge", "consensus_approved"}
+)
+THREAD_EVENT_STATUSES = frozenset({"pending", "processing", "done", "failed"})
 _SCHEMA_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _POSTGRES_PREFIXES = ("postgresql://", "postgres://", "postgresql+psycopg://")
 _UNSET: Any = object()
@@ -114,6 +119,7 @@ class CouncilStore:
         dsn: str = ":memory:",
         *,
         schema: str = "trading_council",
+        backend: str | None = None,
         connection_factory: Callable[[], Any] | None = None,
     ) -> None:
         if not _SCHEMA_NAME_RE.match(schema):
@@ -126,7 +132,7 @@ class CouncilStore:
         self._conn: Any = None
 
         if dsn.startswith(_POSTGRES_PREFIXES):
-            self.backend = "postgres"
+            inferred_backend = "postgres"
             if dsn.startswith("postgresql+psycopg://"):
                 self._pg_dsn = "postgresql://" + dsn[len("postgresql+psycopg://") :]
             else:
@@ -138,11 +144,25 @@ class CouncilStore:
             or dsn.endswith((".db", ".sqlite", ".sqlite3"))
             or "://" not in dsn
         ):
-            self.backend = "sqlite"
+            inferred_backend = "sqlite"
             self._pg_dsn = ""
             self._sqlite_path = _parse_sqlite_path(dsn)
         else:
             raise ValueError(f"Unsupported database DSN scheme: {dsn!r}")
+
+        if backend is not None:
+            normalized_backend = backend.strip().lower()
+            if normalized_backend not in ("postgres", "sqlite"):
+                raise ValueError(
+                    f"Unsupported backend {backend!r}; must be 'postgres' or 'sqlite'"
+                )
+            if normalized_backend != inferred_backend:
+                raise ValueError(
+                    f"Backend {normalized_backend!r} conflicts with DSN {dsn!r}"
+                )
+            self.backend = normalized_backend
+        else:
+            self.backend = inferred_backend
 
     @classmethod
     def from_env(
@@ -252,6 +272,10 @@ class CouncilStore:
         t_citations = self._table("research_citations")
         t_desk_runs = self._table("desk_runs")
         t_ic_memory = self._table("ic_memory")
+
+        # v3.1 thread event queue & subscription tables
+        t_subscriptions = self._table("thread_subscriptions")
+        t_events = self._table("thread_events")
 
         if self.backend == "postgres":
             json_type = "JSONB"
@@ -444,6 +468,31 @@ class CouncilStore:
                     created_at {ts_type} NOT NULL
                 )
                 """.strip(),
+                # v3.1 tables
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_subscriptions} (
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    desk_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('author', 'peer', 'specialist')),
+                    subscribed_at {ts_type} NOT NULL,
+                    PRIMARY KEY (thread_id, desk_id)
+                )
+                """.strip(),
+                f"""
+                CREATE TABLE IF NOT EXISTS {t_events} (
+                    event_id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL REFERENCES {t_threads}(thread_id) ON DELETE CASCADE,
+                    event_type TEXT NOT NULL CHECK (event_type IN ('memo_posted', 'peer_replied', 'revision_requested', 'cio_challenge', 'consensus_approved')),
+                    target_desk_id TEXT,
+                    round_num INTEGER NOT NULL DEFAULT 1,
+                    payload_json {json_type},
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'done', 'failed')),
+                    dedup_key TEXT UNIQUE,
+                    error_message TEXT,
+                    created_at {ts_type} NOT NULL,
+                    processed_at {ts_type}
+                )
+                """.strip(),
                 # v2 indexes
                 f"CREATE INDEX IF NOT EXISTS idx_council_sessions_started_at ON {t_sessions} (started_at DESC)",
                 f"CREATE INDEX IF NOT EXISTS idx_council_proposals_session ON {t_proposals} (session_id)",
@@ -468,6 +517,10 @@ class CouncilStore:
                 f"CREATE INDEX IF NOT EXISTS idx_ic_memory_thread ON {t_ic_memory} (thread_id)",
                 f"CREATE INDEX IF NOT EXISTS idx_ic_memory_symbol ON {t_ic_memory} (symbol)",
                 f"CREATE INDEX IF NOT EXISTS idx_ic_memory_outcome ON {t_ic_memory} (outcome)",
+                # v3.1 indexes
+                f"CREATE INDEX IF NOT EXISTS idx_thread_subscriptions_thread ON {t_subscriptions} (thread_id)",
+                f"CREATE INDEX IF NOT EXISTS idx_thread_events_status_created ON {t_events} (status, created_at)",
+                f"CREATE INDEX IF NOT EXISTS idx_thread_events_thread_created ON {t_events} (thread_id, created_at)",
             ]
         )
         return stmts
@@ -1566,10 +1619,37 @@ class CouncilStore:
             cur.execute(sql_desk_runs, (thread_id,))
             desk_runs = [self._hydrate_desk_run(_row_to_dict(cur, r)) for r in cur.fetchall()]
 
+            sql_subscriptions = self._prepare_sql(
+                f"""
+                SELECT thread_id, desk_id, role, subscribed_at
+                FROM {self._table('thread_subscriptions')}
+                WHERE thread_id = ?
+                ORDER BY subscribed_at ASC, desk_id ASC
+                """
+            )
+            cur.execute(sql_subscriptions, (thread_id,))
+            subscriptions = [
+                self._hydrate_thread_subscription(_row_to_dict(cur, r)) for r in cur.fetchall()
+            ]
+
+            sql_events = self._prepare_sql(
+                f"""
+                SELECT event_id, thread_id, event_type, target_desk_id, round_num,
+                       payload_json, status, dedup_key, error_message, created_at, processed_at
+                FROM {self._table('thread_events')}
+                WHERE thread_id = ?
+                ORDER BY created_at ASC, event_id ASC
+                """
+            )
+            cur.execute(sql_events, (thread_id,))
+            events = [self._hydrate_thread_event(_row_to_dict(cur, r)) for r in cur.fetchall()]
+
         thread["revisions"] = revisions
         thread["replies"] = replies
         thread["citations"] = citations
         thread["desk_runs"] = desk_runs
+        thread["subscriptions"] = subscriptions
+        thread["events"] = events
         return thread
 
     def query_ic_memory(
@@ -1631,12 +1711,345 @@ class CouncilStore:
             return filtered[:limit]
         return rows
 
+    # ------------------------------------------------------------------
+    # v3.1 Thread Subscriptions & Event Queue
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_subscription_role(role: str) -> str:
+        if not isinstance(role, str):
+            raise ValueError(
+                f"Invalid subscription role {role!r}; must be one of {sorted(SUBSCRIPTION_ROLES)}"
+            )
+        normalized = role.strip().lower()
+        if normalized not in SUBSCRIPTION_ROLES:
+            raise ValueError(
+                f"Invalid subscription role {role!r}; must be one of {sorted(SUBSCRIPTION_ROLES)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_thread_event_type(event_type: str) -> str:
+        if not isinstance(event_type, str):
+            raise ValueError(
+                f"Invalid thread event type {event_type!r}; must be one of {sorted(THREAD_EVENT_TYPES)}"
+            )
+        normalized = event_type.strip().lower()
+        if normalized not in THREAD_EVENT_TYPES:
+            raise ValueError(
+                f"Invalid thread event type {event_type!r}; must be one of {sorted(THREAD_EVENT_TYPES)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_thread_event_status(status: str) -> str:
+        if not isinstance(status, str):
+            raise ValueError(
+                f"Invalid thread event status {status!r}; must be one of {sorted(THREAD_EVENT_STATUSES)}"
+            )
+        normalized = status.strip().lower()
+        if normalized not in THREAD_EVENT_STATUSES:
+            raise ValueError(
+                f"Invalid thread event status {status!r}; must be one of {sorted(THREAD_EVENT_STATUSES)}"
+            )
+        return normalized
+
+    @staticmethod
+    def _hydrate_thread_subscription(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "thread_id": row["thread_id"],
+            "desk_id": row["desk_id"],
+            "role": row["role"],
+            "subscribed_at": _normalize_ts(row["subscribed_at"]),
+        }
+
+    @staticmethod
+    def _hydrate_thread_event(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "event_id": row["event_id"],
+            "thread_id": row["thread_id"],
+            "event_type": row["event_type"],
+            "target_desk_id": row["target_desk_id"],
+            "round_num": row["round_num"],
+            "payload_json": _to_json_str(row["payload_json"]),
+            "payload": _from_json(row["payload_json"]),
+            "status": row["status"],
+            "dedup_key": row["dedup_key"],
+            "error_message": row["error_message"],
+            "created_at": _normalize_ts(row["created_at"]),
+            "processed_at": _normalize_ts(row["processed_at"]),
+        }
+
+    def subscribe_desks_to_thread(
+        self,
+        thread_id: str,
+        subscriptions: Sequence[tuple[str, str] | Mapping[str, str]],
+        *,
+        subscribed_at: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Idempotently subscribe desks to a research thread and return current subscriptions."""
+        parsed: list[tuple[str, str]] = []
+        for item in subscriptions:
+            if isinstance(item, Mapping):
+                desk_id = item.get("desk_id")
+                role = item.get("role")
+            elif isinstance(item, (tuple, list)) and len(item) == 2:
+                desk_id, role = item
+            else:
+                raise ValueError(
+                    f"Subscription entry must be a (desk_id, role) tuple or mapping, got {item!r}"
+                )
+            if not isinstance(desk_id, str) or not desk_id.strip():
+                raise ValueError(f"Invalid desk_id in subscription: {desk_id!r}")
+            normalized_role = self._validate_subscription_role(role)  # type: ignore[arg-type]
+            parsed.append((desk_id.strip(), normalized_role))
+
+        ts = subscribed_at or _utc_now_iso()
+        t_subscriptions = self._table("thread_subscriptions")
+        if self.backend == "postgres":
+            sql_insert = self._prepare_sql(
+                f"""
+                INSERT INTO {t_subscriptions}
+                    (thread_id, desk_id, role, subscribed_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (thread_id, desk_id) DO NOTHING
+                """
+            )
+        else:
+            sql_insert = self._prepare_sql(
+                f"""
+                INSERT OR IGNORE INTO {t_subscriptions}
+                    (thread_id, desk_id, role, subscribed_at)
+                VALUES (?, ?, ?, ?)
+                """
+            )
+        sql_list = self._prepare_sql(
+            f"""
+            SELECT thread_id, desk_id, role, subscribed_at
+            FROM {t_subscriptions}
+            WHERE thread_id = ?
+            ORDER BY subscribed_at ASC, desk_id ASC
+            """
+        )
+
+        with self._transaction() as cur:
+            for desk_id, role in parsed:
+                cur.execute(sql_insert, (thread_id, desk_id, role, ts))
+            cur.execute(sql_list, (thread_id,))
+            rows = cur.fetchall()
+            return [self._hydrate_thread_subscription(_row_to_dict(cur, r)) for r in rows]
+
+    def list_thread_subscriptions(self, thread_id: str) -> list[dict[str, Any]]:
+        """List all desk subscriptions for a research thread."""
+        sql = self._prepare_sql(
+            f"""
+            SELECT thread_id, desk_id, role, subscribed_at
+            FROM {self._table('thread_subscriptions')}
+            WHERE thread_id = ?
+            ORDER BY subscribed_at ASC, desk_id ASC
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, (thread_id,))
+            rows = cur.fetchall()
+            return [self._hydrate_thread_subscription(_row_to_dict(cur, r)) for r in rows]
+
+    def enqueue_thread_event(
+        self,
+        *,
+        thread_id: str,
+        event_type: str,
+        target_desk_id: str | None = None,
+        round_num: int = 1,
+        payload: Mapping[str, Any] | None = None,
+        dedup_key: str | None = None,
+        event_id: str | None = None,
+        created_at: str | None = None,
+    ) -> str | None:
+        """Idempotently enqueue a thread event on dedup_key.
+
+        Returns the newly created ``event_id``, or ``None`` if an event with the
+        same ``dedup_key`` already exists.
+        """
+        normalized_type = self._validate_thread_event_type(event_type)
+        if round_num < 1:
+            raise ValueError(f"round_num must be >= 1, got {round_num}")
+        eid = event_id or str(uuid.uuid4())
+        ts = created_at or _utc_now_iso()
+        payload_obj = dict(payload) if isinstance(payload, Mapping) else payload
+        sql = self._prepare_sql(
+            f"""
+            INSERT INTO {self._table('thread_events')}
+                (event_id, thread_id, event_type, target_desk_id, round_num,
+                 payload_json, status, dedup_key, error_message, created_at, processed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (dedup_key) DO NOTHING
+            """
+        )
+        params = (
+            eid,
+            thread_id,
+            normalized_type,
+            target_desk_id,
+            round_num,
+            _to_json_str(payload_obj),
+            "pending",
+            dedup_key,
+            None,
+            ts,
+            None,
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, params)
+            rowcount = getattr(cur, "rowcount", 1)
+            if rowcount == 0:
+                return None
+        return eid
+
+    def claim_next_thread_events(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Atomically claim up to ``limit`` oldest pending events as ``processing``."""
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+        if limit == 0:
+            return []
+
+        t_events = self._table("thread_events")
+        if self.backend == "postgres":
+            sql = self._prepare_sql(
+                f"""
+                WITH next_events AS (
+                    SELECT event_id
+                    FROM {t_events}
+                    WHERE status = 'pending'
+                    ORDER BY created_at ASC, event_id ASC
+                    LIMIT ?
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE {t_events} AS e
+                SET status = 'processing'
+                FROM next_events
+                WHERE e.event_id = next_events.event_id
+                RETURNING e.event_id, e.thread_id, e.event_type, e.target_desk_id, e.round_num,
+                          e.payload_json, e.status, e.dedup_key, e.error_message,
+                          e.created_at, e.processed_at
+                """
+            )
+        else:
+            sql = self._prepare_sql(
+                f"""
+                UPDATE {t_events}
+                SET status = 'processing'
+                WHERE event_id IN (
+                    SELECT event_id
+                    FROM {t_events}
+                    WHERE status = 'pending'
+                    ORDER BY created_at ASC, event_id ASC
+                    LIMIT ?
+                )
+                RETURNING event_id, thread_id, event_type, target_desk_id, round_num,
+                          payload_json, status, dedup_key, error_message,
+                          created_at, processed_at
+                """
+            )
+
+        with self._transaction() as cur:
+            cur.execute(sql, (limit,))
+            rows = cur.fetchall()
+            claimed = [self._hydrate_thread_event(_row_to_dict(cur, r)) for r in rows]
+
+        claimed.sort(key=lambda e: (e["created_at"] or "", e["event_id"]))
+        return claimed
+
+    def complete_thread_event(
+        self,
+        event_id: str,
+        *,
+        processed_at: str | None = None,
+    ) -> bool:
+        """Mark a thread event as ``done`` with ``processed_at`` timestamp."""
+        ts = processed_at or _utc_now_iso()
+        sql = self._prepare_sql(
+            f"""
+            UPDATE {self._table('thread_events')}
+            SET status = 'done', processed_at = ?
+            WHERE event_id = ?
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, (ts, event_id))
+            rowcount = getattr(cur, "rowcount", 1)
+            return rowcount is None or rowcount > 0
+
+    def fail_thread_event(
+        self,
+        event_id: str,
+        error_message: str | None = None,
+        *,
+        processed_at: str | None = None,
+    ) -> bool:
+        """Mark a thread event as ``failed`` with optional ``error_message`` and ``processed_at``."""
+        ts = processed_at or _utc_now_iso()
+        sql = self._prepare_sql(
+            f"""
+            UPDATE {self._table('thread_events')}
+            SET status = 'failed', error_message = ?, processed_at = ?
+            WHERE event_id = ?
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, (error_message, ts, event_id))
+            rowcount = getattr(cur, "rowcount", 1)
+            return rowcount is None or rowcount > 0
+
+    def list_thread_events(
+        self,
+        thread_id: str,
+        *,
+        statuses: Sequence[str] | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List events for a research thread, optionally filtered by status."""
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+        where_clauses = ["thread_id = ?"]
+        params: list[Any] = [thread_id]
+
+        if statuses is not None:
+            if isinstance(statuses, str):
+                normalized_statuses = [self._validate_thread_event_status(statuses)]
+            else:
+                normalized_statuses = [self._validate_thread_event_status(s) for s in statuses]
+            if not normalized_statuses:
+                return []
+            placeholders = ", ".join("?" for _ in normalized_statuses)
+            where_clauses.append(f"status IN ({placeholders})")
+            params.extend(normalized_statuses)
+
+        params.append(limit)
+        sql = self._prepare_sql(
+            f"""
+            SELECT event_id, thread_id, event_type, target_desk_id, round_num,
+                   payload_json, status, dedup_key, error_message, created_at, processed_at
+            FROM {self._table('thread_events')}
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY created_at ASC, event_id ASC
+            LIMIT ?
+            """
+        )
+        with self._transaction() as cur:
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+            return [self._hydrate_thread_event(_row_to_dict(cur, r)) for r in rows]
+
 
 __all__ = [
     "CouncilStore",
     "IC_MEMORY_OUTCOMES",
     "MEMO_KINDS",
     "REPLY_VERDICTS",
+    "SUBSCRIPTION_ROLES",
+    "THREAD_EVENT_STATUSES",
+    "THREAD_EVENT_TYPES",
     "THREAD_STATUSES",
     "VALID_VOTE_VERDICTS",
 ]
