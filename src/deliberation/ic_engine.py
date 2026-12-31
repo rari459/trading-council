@@ -699,6 +699,70 @@ class InvestmentCommitteeEngine:
         )
 
     # ------------------------------------------------------------------
+    # v3.1 Subscription & Event Queue helpers
+    # ------------------------------------------------------------------
+
+    def subscribe_thread_desks(
+        self,
+        thread_id: str,
+        *,
+        originating_desk: str,
+        peer_desks: Sequence[str],
+        specialist_desks: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Subscribe author, core peer, and specialist desks to a research thread."""
+        author_id = (
+            originating_desk.desk_id
+            if isinstance(originating_desk, DeskSpec)
+            else str(originating_desk).strip()
+        )
+        entries: list[tuple[str, str]] = [(author_id, "author")]
+        seen: set[str] = {author_id}
+
+        for raw in peer_desks:
+            desk_id = raw.desk_id if isinstance(raw, DeskSpec) else str(raw).strip()
+            if desk_id and desk_id not in seen:
+                seen.add(desk_id)
+                entries.append((desk_id, "peer"))
+
+        for raw in specialist_desks:
+            desk_id = raw.desk_id if isinstance(raw, DeskSpec) else str(raw).strip()
+            if desk_id and desk_id not in seen:
+                seen.add(desk_id)
+                entries.append((desk_id, "specialist"))
+
+        return self.store.subscribe_desks_to_thread(thread_id, entries)
+
+    def emit_memo_posted_events(
+        self,
+        *,
+        thread_id: str,
+        round_num: int,
+        revision_id: str,
+        peer_desks: Sequence[str],
+    ) -> list[str]:
+        """Enqueue one idempotent ``memo_posted`` event per peer desk for ``round_num``."""
+        enqueued_ids: list[str] = []
+        seen: set[str] = set()
+        for raw in peer_desks:
+            desk_id = raw.desk_id if isinstance(raw, DeskSpec) else str(raw).strip()
+            if not desk_id or desk_id in seen:
+                continue
+            seen.add(desk_id)
+            dedup_key = f"{thread_id}:r{round_num}:{desk_id}:memo_posted"
+            event_id = self.store.enqueue_thread_event(
+                thread_id=thread_id,
+                event_type="memo_posted",
+                target_desk_id=desk_id,
+                round_num=round_num,
+                payload={"revision_id": revision_id, "round_num": round_num},
+                dedup_key=dedup_key,
+            )
+            if event_id is not None:
+                enqueued_ids.append(event_id)
+        return enqueued_ids
+
+    # ------------------------------------------------------------------
     # Stage 1: Origination
     # ------------------------------------------------------------------
 
@@ -713,6 +777,7 @@ class InvestmentCommitteeEngine:
         seed: int | str | None = None,
         ic_memory_limit: int = 20,
         timeout_seconds: float | None = None,
+        emit_events: bool = True,
     ) -> OriginationResult:
         """Stage 1: originate Memo v1 threads across active core desks."""
         active_desks = (
@@ -806,6 +871,25 @@ class InvestmentCommitteeEngine:
             )
             if specialist_ids:
                 self._thread_specialists[thread_id] = specialist_ids
+
+            core_peer_ids = [
+                d.desk_id
+                for d in self.desk_registry.list_core_desks()
+                if d.desk_id != memo.desk_id
+            ]
+            self.subscribe_thread_desks(
+                thread_id,
+                originating_desk=memo.desk_id,
+                peer_desks=core_peer_ids,
+                specialist_desks=specialist_ids,
+            )
+            if emit_events:
+                self.emit_memo_posted_events(
+                    thread_id=thread_id,
+                    round_num=1,
+                    revision_id=revision_id,
+                    peer_desks=[*core_peer_ids, *specialist_ids],
+                )
 
             originated.append(
                 OriginatedThreadResult(
@@ -981,6 +1065,420 @@ class InvestmentCommitteeEngine:
             citations_saved=total_citations,
             memory_id=memory_id,
         )
+
+    # ------------------------------------------------------------------
+    # v3.1 Single-Desk Event-Driven Hooks
+    # ------------------------------------------------------------------
+
+    def run_single_peer_reply(
+        self,
+        *,
+        thread_id: str,
+        round_num: int,
+        desk_id: str,
+        revision_id: str | None = None,
+        portfolio_snapshot: Mapping[str, Any] | None = None,
+        run_date: date | datetime | str | None = None,
+        seed: int | str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Run one peer desk's red-team review and evaluate round consensus if complete."""
+        _ = portfolio_snapshot
+        if isinstance(round_num, bool) or not isinstance(round_num, int) or round_num < 1:
+            raise ValueError(f"round_num must be an integer >= 1, got {round_num!r}")
+
+        detail = self.store.get_thread_detail(thread_id)
+        if detail is None:
+            raise KeyError(f"Unknown research thread_id: {thread_id!r}")
+
+        revisions = detail.get("revisions") or []
+        if not revisions:
+            raise ValueError(f"Thread {thread_id!r} has no persisted memo revisions")
+
+        if revision_id is not None:
+            target_rev = next(
+                (r for r in revisions if r.get("revision_id") == revision_id),
+                None,
+            )
+            if target_rev is None:
+                raise KeyError(
+                    f"Unknown revision_id {revision_id!r} for thread {thread_id!r}"
+                )
+        else:
+            target_rev = revisions[-1]
+            revision_id = target_rev["revision_id"]
+
+        memo = _memo_from_store_row(detail, target_rev, detail.get("citations") or [])
+        peer_spec = self._resolve_desk_spec(desk_id)
+        originating_desk = detail["originating_desk"]
+        if peer_spec.desk_id == originating_desk:
+            raise ValueError(
+                f"Originating desk {originating_desk!r} cannot submit a peer reply on its own thread"
+            )
+
+        used_providers = {
+            dr["physical_provider"]
+            for dr in (detail.get("desk_runs") or [])
+            if int(dr.get("round_num") or 0) == round_num
+            and dr.get("status") == "ok"
+            and dr.get("physical_provider")
+        }
+
+        counter_packet = self._gather_peer_counter_packet(peer_spec, memo)
+        prompt = build_red_team_prompt(
+            peer_spec,
+            memo,
+            counter_packet.format_for_prompt(),
+        )
+        reply_seed = (
+            f"{seed}:{thread_id}:r{round_num}:{peer_spec.desk_id}"
+            if seed is not None
+            else f"{thread_id}:r{round_num}:{peer_spec.desk_id}"
+        )
+        record = self.router.run_desk(
+            peer_spec,
+            prompt,
+            run_date=run_date,
+            seed=reply_seed,
+            parser=lambda raw, d=peer_spec.desk_id: parse_red_team_reply(
+                raw,
+                desk_id=d,
+                reject_spoofed_desk_id=self.reject_spoofed_desk_id,
+            ),
+            timeout_seconds=timeout_seconds,
+            active_providers=used_providers,
+        )
+        self._persist_desk_run(
+            thread_id=thread_id,
+            round_num=round_num,
+            record=record,
+        )
+
+        reply: RedTeamReply | None = None
+        reply_id: str | None = None
+        citations_saved = 0
+        if record.status == "ok" and isinstance(record.parsed_payload, RedTeamReply):
+            reply = record.parsed_payload
+            reply_id = self.store.save_thread_reply(
+                thread_id,
+                round_num,
+                reply.desk_id,
+                reply.verdict,
+                revision_id=revision_id,
+                confidence=reply.confidence,
+                rationale=reply.rationale,
+                gaps=reply.gaps,
+            )
+            citations_saved = self._persist_citations(
+                thread_id=thread_id,
+                packet_citations=counter_packet.citations,
+                declared_citations=reply.citations,
+                revision_id=revision_id,
+                reply_id=reply_id,
+                fallback_symbol=memo.symbol,
+            )
+
+        updated_detail = self.store.get_thread_detail(thread_id)
+        if updated_detail is None:
+            raise KeyError(f"Unknown research thread_id: {thread_id!r}")
+
+        subscriptions = updated_detail.get("subscriptions") or []
+        subscribed_peer_ids = [
+            s["desk_id"]
+            for s in subscriptions
+            if s.get("role") in ("peer", "specialist") and s.get("desk_id") != originating_desk
+        ]
+        if not subscribed_peer_ids:
+            subscribed_peer_ids = [
+                p.desk_id
+                for p in self._resolve_peer_desks(
+                    thread_id=thread_id,
+                    originating_desk=originating_desk,
+                    memo=memo,
+                )
+            ]
+
+        subscribed_peer_set = set(subscribed_peer_ids)
+        all_citations = updated_detail.get("citations") or []
+        round_reply_rows = [
+            r
+            for r in (updated_detail.get("replies") or [])
+            if int(r.get("round_num") or 0) == round_num
+            and r.get("desk_id") in subscribed_peer_set
+        ]
+        replied_desks = {r["desk_id"] for r in round_reply_rows}
+        round_complete = bool(subscribed_peer_ids) and subscribed_peer_set.issubset(replied_desks)
+
+        evaluation: RoundEvaluation | None = None
+        memory_id: str | None = None
+        if round_complete:
+            round_replies = [
+                _reply_from_store_row(r, all_citations) for r in round_reply_rows
+            ]
+            evaluation = evaluate_round_consensus(
+                round_replies,
+                originating_desk=originating_desk,
+                round_num=round_num,
+                max_rounds=self.max_rounds,
+                eligible_desks=subscribed_peer_ids,
+            )
+            self.store.update_thread_status(
+                thread_id,
+                evaluation.next_status,
+                current_round=round_num,
+                latest_revision_id=revision_id,
+            )
+            if evaluation.next_status == "KILLED":
+                memory_id = self._record_killed_memory(
+                    thread_id=thread_id,
+                    memo=memo,
+                    round_num=round_num,
+                    evaluation=evaluation,
+                )
+
+        return {
+            "reply": reply,
+            "reply_id": reply_id,
+            "desk_run": record,
+            "citations_saved": citations_saved,
+            "round_complete": round_complete,
+            "evaluation": evaluation,
+            "memory_id": memory_id,
+        }
+
+    def run_single_revision(
+        self,
+        *,
+        thread_id: str,
+        portfolio_snapshot: Mapping[str, Any] | None = None,
+        trigger_reason: str = "revision_requested",
+        cio_challenge_body: str | None = None,
+        emit_events: bool = True,
+        run_date: date | datetime | str | None = None,
+        seed: int | str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Run one targeted memo revision (v+1) for the originating desk and emit next-round events."""
+        _ = portfolio_snapshot
+        detail = self.store.get_thread_detail(thread_id)
+        if detail is None:
+            raise KeyError(f"Unknown research thread_id: {thread_id!r}")
+
+        status = detail["status"]
+        current_round = int(detail.get("current_round") or 1)
+        if status in ("KILLED", "EXECUTED"):
+            return {
+                "revised": False,
+                "reason": f"terminal_status:{status}",
+                "thread_id": thread_id,
+                "current_round": current_round,
+            }
+        if current_round >= self.max_rounds:
+            return {
+                "revised": False,
+                "reason": "max_rounds_reached",
+                "thread_id": thread_id,
+                "current_round": current_round,
+            }
+
+        revisions = detail.get("revisions") or []
+        if not revisions:
+            raise ValueError(f"Thread {thread_id!r} has no persisted memo revisions")
+
+        latest_rev = revisions[-1]
+        all_citations = detail.get("citations") or []
+        prior_memo = _memo_from_store_row(detail, latest_rev, all_citations)
+        if prior_memo.version_num >= MAX_VERSION_NUM:
+            return {
+                "revised": False,
+                "reason": "max_rounds_reached",
+                "thread_id": thread_id,
+                "current_round": current_round,
+            }
+
+        round_reply_rows = [
+            r
+            for r in (detail.get("replies") or [])
+            if int(r.get("round_num") or 0) == current_round
+            and r.get("verdict") == "REVISE"
+        ]
+        revise_replies: list[RedTeamReply | dict[str, Any]] = [
+            _reply_from_store_row(r, all_citations) for r in round_reply_rows
+        ]
+        open_gaps: list[str] = []
+        seen_gaps: set[str] = set()
+        for reply in revise_replies:
+            if isinstance(reply, RedTeamReply):
+                for gap in reply.gaps:
+                    if gap not in seen_gaps:
+                        seen_gaps.add(gap)
+                        open_gaps.append(gap)
+
+        cio_text = cio_challenge_body.strip() if isinstance(cio_challenge_body, str) else ""
+        if cio_text:
+            if cio_text not in seen_gaps:
+                seen_gaps.add(cio_text)
+                open_gaps.append(cio_text)
+            revise_replies.append(
+                {
+                    "desk_id": "cio",
+                    "verdict": "REVISE",
+                    "confidence": 1.0,
+                    "rationale": f"CIO Challenge ({trigger_reason}): {cio_text}",
+                    "gaps": [cio_text],
+                    "citations": [],
+                }
+            )
+
+        next_round = current_round + 1
+        next_version = prior_memo.version_num + 1
+        originating_spec = self._resolve_desk_spec(detail["originating_desk"])
+
+        followup_packet = self._gather_followup_packet(
+            originating_spec,
+            prior_memo,
+            open_gaps,
+        )
+        revision_prompt = build_revision_prompt(
+            originating_spec,
+            prior_memo,
+            revise_replies,
+            followup_packet.format_for_prompt(),
+        )
+        rev_seed = (
+            f"{seed}:{thread_id}:rev{next_version}"
+            if seed is not None
+            else f"{thread_id}:rev{next_version}"
+        )
+        rev_record = self.router.run_desk(
+            originating_spec,
+            revision_prompt,
+            run_date=run_date,
+            seed=rev_seed,
+            parser=lambda raw, d=originating_spec.desk_id, v=next_version: parse_investment_memo(
+                raw,
+                desk_id=d,
+                version_num=v,
+                reject_spoofed_desk_id=self.reject_spoofed_desk_id,
+            ),
+            timeout_seconds=timeout_seconds,
+        )
+        self._persist_desk_run(
+            thread_id=thread_id,
+            round_num=next_round,
+            record=rev_record,
+        )
+
+        if rev_record.status != "ok" or not isinstance(
+            rev_record.parsed_payload, InvestmentMemo
+        ):
+            fail_reason = (
+                rev_record.error
+                or f"Originating desk {originating_spec.desk_id!r} failed to produce Memo v{next_version}"
+            )
+            self.store.update_thread_status(
+                thread_id,
+                "KILLED",
+                current_round=next_round,
+            )
+            memory_id = self._record_killed_memory(
+                thread_id=thread_id,
+                memo=prior_memo,
+                round_num=next_round,
+                reason=fail_reason,
+            )
+            return {
+                "revised": False,
+                "reason": fail_reason,
+                "thread_id": thread_id,
+                "round_num": next_round,
+                "desk_run": rev_record,
+                "memory_id": memory_id,
+                "emitted_event_ids": [],
+            }
+
+        revised_memo: InvestmentMemo = rev_record.parsed_payload
+        new_revision_id = self.store.save_memo_revision(
+            thread_id,
+            version_num=revised_memo.version_num,
+            desk_id=revised_memo.desk_id,
+            thesis=revised_memo.thesis,
+            memo_kind=revised_memo.memo_kind,
+            evidence=revised_memo.evidence,
+            trade_params=revised_memo.trade_params,
+            bear_case=revised_memo.bear_case,
+            changes_summary=revised_memo.changes_summary,
+            update_thread=True,
+        )
+        citations_saved = self._persist_citations(
+            thread_id=thread_id,
+            packet_citations=followup_packet.citations,
+            declared_citations=revised_memo.citations,
+            revision_id=new_revision_id,
+            fallback_symbol=revised_memo.symbol,
+        )
+        self.store.update_thread_status(
+            thread_id,
+            "IN_REVISION",
+            current_round=next_round,
+            latest_revision_id=new_revision_id,
+        )
+
+        new_specialists = [
+            spec.desk_id
+            for spec in self.select_specialists_for_memo(revised_memo)
+            if spec.desk_id != revised_memo.desk_id
+        ]
+        if new_specialists:
+            existing_specialists = list(self._thread_specialists.get(thread_id, ()))
+            for spec_id in new_specialists:
+                if spec_id not in existing_specialists:
+                    existing_specialists.append(spec_id)
+            self._thread_specialists[thread_id] = tuple(existing_specialists)
+            self.subscribe_thread_desks(
+                thread_id,
+                originating_desk=originating_spec.desk_id,
+                peer_desks=(),
+                specialist_desks=new_specialists,
+            )
+
+        subscriptions = self.store.list_thread_subscriptions(thread_id)
+        subscribed_peer_ids = [
+            s["desk_id"]
+            for s in subscriptions
+            if s.get("role") in ("peer", "specialist")
+            and s.get("desk_id") != originating_spec.desk_id
+        ]
+        if not subscribed_peer_ids:
+            subscribed_peer_ids = [
+                p.desk_id
+                for p in self._resolve_peer_desks(
+                    thread_id=thread_id,
+                    originating_desk=originating_spec.desk_id,
+                    memo=revised_memo,
+                )
+            ]
+
+        emitted_event_ids: list[str] = []
+        if emit_events:
+            emitted_event_ids = self.emit_memo_posted_events(
+                thread_id=thread_id,
+                round_num=next_round,
+                revision_id=new_revision_id,
+                peer_desks=subscribed_peer_ids,
+            )
+
+        return {
+            "revised": True,
+            "thread_id": thread_id,
+            "round_num": next_round,
+            "revision_id": new_revision_id,
+            "memo": revised_memo,
+            "desk_run": rev_record,
+            "citations_saved": citations_saved,
+            "trigger_reason": trigger_reason,
+            "emitted_event_ids": emitted_event_ids,
+        }
 
     # ------------------------------------------------------------------
     # Stage 3: Revision Loop & Full IC Cycle
