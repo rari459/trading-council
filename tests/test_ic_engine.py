@@ -16,7 +16,7 @@ from src.deliberation.ic_engine import (
     _memo_from_store_row,
     _merge_packets,
 )
-from src.deliberation.ic_models import MAX_VERSION_NUM
+from src.deliberation.ic_models import DEFAULT_MAX_ROUNDS, MAX_VERSION_NUM
 from src.deliberation.providers import CLIProviderRunner, ProviderCallResult
 from src.desks.registry import DeskRegistry
 from src.desks.router import ProviderPoolRouter
@@ -948,7 +948,7 @@ def test_engine_validation_and_domain_isolation() -> None:
     registry = DeskRegistry()
     router = ProviderPoolRouter(registry=registry)
 
-    for bad_rounds in (0, -1, 4, True):
+    for bad_rounds in (0, -1, MAX_VERSION_NUM + 1, True):
         with pytest.raises(ValueError, match="max_rounds"):
             InvestmentCommitteeEngine(
                 desk_registry=registry,
@@ -2064,3 +2064,132 @@ def test_run_full_ic_cycle_subscribes_desks_without_orphaned_memo_posted_events(
 
     # ...without leaving orphaned pending memo_posted events in thread_events.
     assert store.list_thread_events(tid) == []
+
+
+# ------------------------------------------------------------------
+# Test 10: v3.1 Slice 4B — Raised MAX_VERSION_NUM=10 & DEFAULT_MAX_ROUNDS=8
+# ------------------------------------------------------------------
+
+
+def test_engine_honors_max_rounds_env_var_and_clamping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = _make_store()
+    toolkit = ResearchToolkit(MockResearchConnector(), clock=_fixed_clock)
+    registry = DeskRegistry()
+    router = ProviderPoolRouter(registry=registry)
+
+    monkeypatch.delenv("TRADING_COUNCIL_MAX_ROUNDS", raising=False)
+    default_engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+    assert default_engine.max_rounds == DEFAULT_MAX_ROUNDS == 8
+
+    for raw, expected in (("5", 5), ("0", 1), ("-4", 1), ("15", 10), ("invalid", 8)):
+        monkeypatch.setenv("TRADING_COUNCIL_MAX_ROUNDS", raw)
+        eng = InvestmentCommitteeEngine(
+            desk_registry=registry,
+            router=router,
+            research_toolkit=toolkit,
+            store=store,
+        )
+        assert eng.max_rounds == expected
+
+
+def test_engine_supports_more_than_three_rounds_before_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRADING_COUNCIL_MAX_ROUNDS", "5")
+    store = _make_store()
+    toolkit = ResearchToolkit(MockResearchConnector(), clock=_fixed_clock)
+    registry = DeskRegistry()
+    review_round_counts: dict[str, int] = {}
+
+    def handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        desk_id = _extract_desk_from_prompt(prompt)
+        if "IC Memo Origination (v1)" in prompt:
+            return (
+                True,
+                _make_memo_json(
+                    desk_id=desk_id,
+                    version_num=1,
+                    title="NVDA Multi-Round Deep Debate",
+                    symbol="NVDA",
+                    thesis="Initial v1 thesis.",
+                ),
+                None,
+            )
+        if "IC Memo Revision (v" in prompt:
+            import re as _re
+
+            m = _re.search(r"IC Memo Revision \(v(\d+)\)", prompt)
+            assert m is not None
+            ver = int(m.group(1))
+            return (
+                True,
+                _make_memo_json(
+                    desk_id=desk_id,
+                    version_num=ver,
+                    title="NVDA Multi-Round Deep Debate",
+                    symbol="NVDA",
+                    thesis=f"Revised v{ver} thesis.",
+                    changes_summary=f"Addressed round {ver - 1} gaps.",
+                ),
+                None,
+            )
+        if "Adversarial Red-Team Review" in prompt:
+            review_round_counts[desk_id] = review_round_counts.get(desk_id, 0) + 1
+            current_round = review_round_counts[desk_id]
+            if current_round < 4:
+                return (
+                    True,
+                    _make_reply_json(
+                        desk_id=desk_id,
+                        verdict="REVISE",
+                        confidence=0.6,
+                        rationale=f"Need more evidence in round {current_round}.",
+                        gaps=[f"Resolve technical stop width gap r{current_round}"],
+                    ),
+                    None,
+                )
+            return (
+                True,
+                _make_reply_json(
+                    desk_id=desk_id,
+                    verdict="APPROVE",
+                    confidence=0.88,
+                    rationale="All gaps resolved by v4.",
+                    gaps=[],
+                ),
+                None,
+            )
+        raise AssertionError(f"Unexpected prompt for {desk_id}")
+
+    runner = ScriptedProviderRunner(handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+    assert engine.max_rounds == 5
+
+    cycle = engine.run_full_ic_cycle(
+        {"equity": 5000.0},
+        symbols=["NVDA"],
+        desks=["quant_technicals"],
+        run_date="2026-12-30",
+        seed="v31-four-rounds",
+    )
+    assert len(cycle.approved_thread_ids) == 1
+    tid = cycle.approved_thread_ids[0]
+    assert len(cycle.rounds_by_thread[tid]) == 4
+    detail = store.get_thread_detail(tid)
+    assert detail is not None
+    assert detail["status"] == "CONSENSUS_APPROVED"
+    assert detail["current_round"] == 4
+    assert [r["version_num"] for r in detail["revisions"]] == [1, 2, 3, 4]

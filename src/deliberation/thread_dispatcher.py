@@ -33,7 +33,11 @@ from zoneinfo import ZoneInfo
 from src.connectors.portfolio_sync import build_account_state_from_snapshot
 from src.council_store import CouncilStore
 from src.deliberation.ic_engine import InvestmentCommitteeEngine
-from src.deliberation.ic_models import DEFAULT_MAX_ROUNDS
+from src.deliberation.ic_models import (
+    DEFAULT_MAX_ROUNDS,
+    MAX_VERSION_NUM,
+    resolve_max_rounds,
+)
 from src.execution.auto_executor import AutoExecutionOutcome, AutoExecutionPipeline
 from src.policy import AccountState
 
@@ -135,16 +139,22 @@ class ThreadEventDispatcher:
         store: CouncilStore,
         ic_engine: InvestmentCommitteeEngine,
         auto_executor: AutoExecutionPipeline | None = None,
-        max_rounds: int = DEFAULT_MAX_ROUNDS,
+        max_rounds: int | None = None,
         portfolio_snapshot_fn: Callable[[], Mapping[str, Any]] | None = None,
         account_state_fn: Callable[[], AccountState] | None = None,
     ) -> None:
-        if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or max_rounds < 1:
-            raise ValueError(f"max_rounds must be an integer >= 1, got {max_rounds!r}")
+        if max_rounds is not None:
+            resolved_max_rounds = resolve_max_rounds(max_rounds)
+        else:
+            engine_max_rounds = getattr(ic_engine, "max_rounds", None)
+            if isinstance(engine_max_rounds, int) and not isinstance(engine_max_rounds, bool):
+                resolved_max_rounds = resolve_max_rounds(engine_max_rounds)
+            else:
+                resolved_max_rounds = resolve_max_rounds()
         self.store = store
         self.ic_engine = ic_engine
         self.auto_executor = auto_executor
-        self.max_rounds = max_rounds
+        self.max_rounds = resolved_max_rounds
         self.portfolio_snapshot_fn = portfolio_snapshot_fn
         self.account_state_fn = account_state_fn
 
@@ -348,7 +358,9 @@ class ThreadEventDispatcher:
                 0,
                 {"thread_status": status, "current_round": current_round},
             )
-        if current_round >= self.max_rounds:
+        revisions = detail.get("revisions") or []
+        latest_version = int(revisions[-1].get("version_num") or 0) if revisions else 0
+        if current_round >= self.max_rounds or latest_version >= MAX_VERSION_NUM:
             if status == "IN_REVISION":
                 self.store.update_thread_status(
                     thread_id,

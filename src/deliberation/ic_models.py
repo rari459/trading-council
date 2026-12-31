@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Mapping, Sequence
@@ -39,11 +40,47 @@ VALID_ROUND_STATUSES: frozenset[str] = frozenset(
 )
 
 MIN_VERSION_NUM: int = 1
-MAX_VERSION_NUM: int = 3
-DEFAULT_MAX_ROUNDS: int = 3
+MAX_VERSION_NUM: int = 10
+DEFAULT_MAX_ROUNDS: int = 8
+MAX_ROUNDS_ENV_VAR: str = "TRADING_COUNCIL_MAX_ROUNDS"
 
 MemoKind = Literal["trade_pick", "strategy"]
 RoundStatus = Literal["CONSENSUS_APPROVED", "IN_REVISION", "KILLED"]
+
+
+def resolve_max_rounds(
+    max_rounds: int | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Resolve and validate the IC deliberation round cap.
+
+    - When ``max_rounds`` is explicitly provided (not ``None``), strictly
+      validates that it is a non-bool integer in
+      ``MIN_VERSION_NUM..MAX_VERSION_NUM`` (``1..10``), raising ``ValueError``
+      otherwise.
+    - When ``max_rounds`` is ``None``, reads ``TRADING_COUNCIL_MAX_ROUNDS``
+      from ``env`` (default ``os.environ``). If unset, blank, or non-integer,
+      returns ``DEFAULT_MAX_ROUNDS`` (``8``). Otherwise clamps the parsed
+      integer to ``MIN_VERSION_NUM..MAX_VERSION_NUM`` (``1..10``).
+    """
+    if max_rounds is not None:
+        return _require_int_in_range(
+            max_rounds,
+            "max_rounds",
+            min_value=MIN_VERSION_NUM,
+            max_value=MAX_VERSION_NUM,
+        )
+
+    source_env = os.environ if env is None else env
+    raw = source_env.get(MAX_ROUNDS_ENV_VAR)
+    if not isinstance(raw, str) or not raw.strip():
+        return DEFAULT_MAX_ROUNDS
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return DEFAULT_MAX_ROUNDS
+    return max(MIN_VERSION_NUM, min(MAX_VERSION_NUM, parsed))
 
 
 def _require_non_empty_str(value: Any, field_name: str) -> str:
@@ -264,7 +301,7 @@ def _validate_trade_params(
 
 @dataclass(frozen=True)
 class InvestmentMemo:
-    """Structured Investment Committee memo (v1..v3) for a trade pick or strategy."""
+    """Structured Investment Committee memo (v1..v10) for a trade pick or strategy."""
 
     memo_kind: MemoKind
     version_num: int
@@ -912,7 +949,7 @@ def build_revision_prompt(
     revise_replies: Sequence[RedTeamReply | Mapping[str, Any]],
     followup_research_packet: Any,
 ) -> str:
-    """Build the IC Memo v2/v3 revision prompt incorporating peer gaps and follow-up research."""
+    """Build the IC Memo v2..v10 revision prompt incorporating peer gaps and follow-up research."""
     desk = _extract_desk_fields(desk_spec)
     prior_dict = (
         prior_memo.to_dict() if isinstance(prior_memo, InvestmentMemo) else dict(prior_memo)
@@ -999,4 +1036,5 @@ __all__ = [
     "parse_investment_memo",
     "parse_red_team_reply",
     "required_ic_approvals",
+    "resolve_max_rounds",
 ]

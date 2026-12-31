@@ -1022,3 +1022,116 @@ def test_domain_isolation_zero_neuros_imports() -> None:
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             assert not mod.startswith("neuros"), f"Forbidden neuros import: {mod}"
+
+
+# ------------------------------------------------------------------
+# 8. v3.1 Slice 4B: TRADING_COUNCIL_MAX_ROUNDS & >3 Rounds Support
+# ------------------------------------------------------------------
+
+
+def test_dispatcher_inherits_engine_max_rounds_and_env_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.deliberation.ic_models import DEFAULT_MAX_ROUNDS, MAX_VERSION_NUM
+
+    store = _make_store()
+    toolkit = ResearchToolkit(MockResearchConnector())
+    registry = DeskRegistry()
+    router = ProviderPoolRouter(registry=registry)
+
+    monkeypatch.delenv("TRADING_COUNCIL_MAX_ROUNDS", raising=False)
+    engine_default = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+    disp_default = ThreadEventDispatcher(store=store, ic_engine=engine_default)
+    assert disp_default.max_rounds == DEFAULT_MAX_ROUNDS == 8
+
+    monkeypatch.setenv("TRADING_COUNCIL_MAX_ROUNDS", "6")
+    engine_env = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+    disp_env = ThreadEventDispatcher(store=store, ic_engine=engine_env)
+    assert disp_env.max_rounds == 6
+
+    # Fallback to resolve_max_rounds() if ic_engine has no integer max_rounds attribute
+    class _StubEngine:
+        pass
+
+    disp_stub = ThreadEventDispatcher(store=store, ic_engine=_StubEngine())  # type: ignore[arg-type]
+    assert disp_stub.max_rounds == 6
+
+    # Explicit invalid max_rounds raises ValueError
+    for bad in (0, -1, MAX_VERSION_NUM + 1, True):
+        with pytest.raises(ValueError, match="max_rounds"):
+            ThreadEventDispatcher(store=store, ic_engine=engine_env, max_rounds=bad)  # type: ignore[arg-type]
+
+
+def test_dispatcher_supports_round_4_revision_before_kill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRADING_COUNCIL_MAX_ROUNDS", "5")
+    store = _make_store()
+    peers = ("macro_catalyst", "quant_technicals", "risk_red_team")
+    thread_id, rev3_id = _seed_open_thread(
+        store,
+        peer_desks=peers,
+        status="IN_REVISION",
+        current_round=3,
+        version_num=3,
+    )
+
+    def _handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        if "IC Memo Revision (v4)" in prompt:
+            return True, _revision_memo_json("fundamental_balance_sheet", version_num=4), None
+        for desk in peers:
+            if desk in prompt:
+                return True, _reply_json(desk, "REVISE", gaps=("Need v4 sensitivity check",)), None
+        raise AssertionError(f"Unmatched prompt: {prompt[:120]}")
+
+    engine = InvestmentCommitteeEngine(
+        desk_registry=DeskRegistry(),
+        router=ProviderPoolRouter(runner=ScriptedProviderRunner(_handler), registry=DeskRegistry()),
+        research_toolkit=ResearchToolkit(MockResearchConnector()),
+        store=store,
+    )
+    assert engine.max_rounds == 5
+    dispatcher = ThreadEventDispatcher(store=store, ic_engine=engine)
+    assert dispatcher.max_rounds == 5
+
+    # Round 3 peer REVISE replies should enqueue revision_requested (not kill at round 3)
+    engine.emit_memo_posted_events(
+        thread_id=thread_id,
+        round_num=3,
+        revision_id=rev3_id,
+        peer_desks=peers,
+    )
+    batch_r3 = dispatcher.process_pending_events(max_events=10)
+    assert batch_r3.completed == 3
+    assert batch_r3.failed == 0
+    detail_r3 = store.get_thread_detail(thread_id)
+    assert detail_r3 is not None
+    assert detail_r3["status"] == "IN_REVISION"
+
+    pending_rev = store.list_thread_events(thread_id, statuses=["pending"])
+    assert len(pending_rev) == 1
+    assert pending_rev[0]["event_type"] == "revision_requested"
+
+    # Dispatch revision_requested -> publishes Memo v4 and enqueues round-4 memo_posted events
+    batch_rev4 = dispatcher.process_pending_events(max_events=10)
+    assert batch_rev4.completed == 1
+    assert batch_rev4.failed == 0
+    assert batch_rev4.events[0].action == "revision_published"
+    detail_r4 = store.get_thread_detail(thread_id)
+    assert detail_r4 is not None
+    assert detail_r4["current_round"] == 4
+    assert detail_r4["revisions"][-1]["version_num"] == 4
+
+    pending_r4 = store.list_thread_events(thread_id, statuses=["pending"])
+    assert len(pending_r4) == 3
+    assert all(ev["event_type"] == "memo_posted" and ev["round_num"] == 4 for ev in pending_r4)

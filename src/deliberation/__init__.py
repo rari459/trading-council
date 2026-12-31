@@ -34,6 +34,7 @@ from src.deliberation.ic_models import (
     parse_investment_memo,
     parse_red_team_reply,
     required_ic_approvals,
+    resolve_max_rounds,
 )
 from src.deliberation.providers import (
     CLIProviderRunner,
@@ -102,4 +103,5 @@ __all__ = [
     "proposal_to_order_intent",
     "required_consensus_approvals",
     "required_ic_approvals",
+    "resolve_max_rounds",
 ]
