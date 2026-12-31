@@ -25,6 +25,7 @@ import importlib
 import inspect
 import json
 import logging
+import math
 import os
 import signal
 import sys
@@ -32,7 +33,7 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
@@ -55,6 +56,10 @@ DB_URL_ENV_VARS: tuple[str, ...] = (
     "NEUROS_DBOS_DATABASE_URL",
     "DATABASE_URL",
 )
+
+DEFAULT_EVENT_POLL_SECONDS: float = 20.0
+MIN_EVENT_POLL_SECONDS: float = 1.0
+EVENT_POLL_ENV_VAR: str = "TRADING_COUNCIL_EVENT_POLL_SECONDS"
 
 
 @dataclass(frozen=True)
@@ -518,11 +523,196 @@ def run_once(
     }
 
 
+def resolve_event_poll_seconds(
+    explicit_seconds: float | None = None,
+    env: Mapping[str, str] | None = None,
+) -> float:
+    """Resolve the background ``thread_events`` poll interval in seconds.
+
+    Precedence: ``explicit_seconds`` > ``TRADING_COUNCIL_EVENT_POLL_SECONDS`` >
+    ``DEFAULT_EVENT_POLL_SECONDS`` (20.0).
+
+    Returns ``0.0`` when explicitly disabled (``0``). Any positive value below
+    ``MIN_EVENT_POLL_SECONDS`` (1.0) is clamped up to ``MIN_EVENT_POLL_SECONDS``.
+    Raises ``ValueError`` for negative, non-finite, boolean, or non-numeric inputs.
+    """
+    raw: Any = explicit_seconds
+    if raw is None:
+        source = env if env is not None else os.environ
+        env_val = source.get(EVENT_POLL_ENV_VAR)
+        if env_val is not None and str(env_val).strip() != "":
+            raw = str(env_val).strip()
+        else:
+            return DEFAULT_EVENT_POLL_SECONDS
+
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid event poll interval: {raw!r}")
+
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid event poll interval: {raw!r}") from exc
+
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(
+            f"Event poll interval must be >= 0 (0 to disable), got {raw!r}"
+        )
+
+    if value == 0.0:
+        return 0.0
+    if value < MIN_EVENT_POLL_SECONDS:
+        return MIN_EVENT_POLL_SECONDS
+    return value
+
+
+def _build_default_thread_event_dispatcher(
+    database_url: str | None = None,
+) -> tuple[Any, Any]:
+    """Construct a default ``ThreadEventDispatcher`` and its owned ``CouncilStore``."""
+    from src.connectors.portfolio_sync import (
+        build_account_state_from_snapshot,
+        load_portfolio_snapshot,
+    )
+    from src.connectors.robinhood_mcp import RobinhoodMCPConnector
+    from src.council_store import CouncilStore
+    from src.deliberation.ic_engine import InvestmentCommitteeEngine
+    from src.deliberation.providers import CLIProviderRunner
+    from src.deliberation.thread_dispatcher import ThreadEventDispatcher
+    from src.desks.registry import DeskRegistry
+    from src.desks.router import ProviderPoolRouter
+    from src.execution.auto_executor import (
+        AutoExecutionPipeline,
+        is_live_execution_enabled,
+    )
+    from src.research.toolkit import ResearchToolkit
+    from workflows.daily_council_pass import resolve_db_url
+
+    dsn = resolve_db_url(database_url)
+    store = CouncilStore(dsn=dsn)
+    try:
+        store.init_schema()
+        registry = DeskRegistry()
+        router = ProviderPoolRouter(
+            runner=CLIProviderRunner(),
+            registry=registry,
+        )
+        connector = RobinhoodMCPConnector(
+            live_writes_enabled=is_live_execution_enabled()
+        )
+        toolkit = ResearchToolkit(connector=connector)
+        ic_engine = InvestmentCommitteeEngine(
+            desk_registry=registry,
+            router=router,
+            research_toolkit=toolkit,
+            store=store,
+        )
+        auto_executor = AutoExecutionPipeline(
+            store=store,
+            connector=connector,
+        )
+
+        def _load_snapshot() -> dict[str, Any]:
+            return load_portfolio_snapshot("data.json", live_sync=False)
+
+        def _load_account_state() -> Any:
+            return build_account_state_from_snapshot(_load_snapshot())
+
+        dispatcher = ThreadEventDispatcher(
+            store=store,
+            ic_engine=ic_engine,
+            auto_executor=auto_executor,
+            portfolio_snapshot_fn=_load_snapshot,
+            account_state_fn=_load_account_state,
+        )
+        return dispatcher, store
+    except Exception:
+        store.close()
+        raise
+
+
+def run_thread_event_poll_once(
+    dispatcher: Any | None = None,
+    *,
+    max_events: int = 10,
+    database_url: str | None = None,
+) -> Any:
+    """Drain up to ``max_events`` pending ``thread_events`` via ``ThreadEventDispatcher``.
+
+    Spends 0 LLM tokens when the queue is empty.
+    """
+    if dispatcher is not None:
+        return dispatcher.process_pending_events(max_events=max_events)
+
+    default_dispatcher, owned_store = _build_default_thread_event_dispatcher(
+        database_url=database_url
+    )
+    try:
+        return default_dispatcher.process_pending_events(max_events=max_events)
+    finally:
+        owned_store.close()
+
+
+def start_thread_event_poller(
+    stop_event: threading.Event,
+    *,
+    interval_seconds: float = DEFAULT_EVENT_POLL_SECONDS,
+    poll_fn: Callable[[], Any] | None = None,
+) -> threading.Thread:
+    """Start a lightweight daemon thread that drains pending ``thread_events``.
+
+    Waits on ``stop_event.wait(timeout=interval_seconds)`` between iterations so
+    shutdown is immediate, and catches/logs poll errors without crashing.
+    """
+    if (
+        isinstance(interval_seconds, bool)
+        or not isinstance(interval_seconds, (int, float))
+        or not math.isfinite(float(interval_seconds))
+        or float(interval_seconds) <= 0.0
+    ):
+        raise ValueError(
+            f"interval_seconds must be a finite positive number, got {interval_seconds!r}"
+        )
+
+    interval = float(interval_seconds)
+    active_poll_fn = poll_fn if poll_fn is not None else run_thread_event_poll_once
+
+    def _poll_loop() -> None:
+        logger.info("Thread event poller started (interval=%.2fs)", interval)
+        while not stop_event.is_set():
+            try:
+                result = active_poll_fn()
+                claimed = getattr(result, "claimed", 0)
+                if claimed:
+                    logger.info(
+                        "Thread event poller processed batch: claimed=%s completed=%s failed=%s desk_calls=%s",
+                        claimed,
+                        getattr(result, "completed", 0),
+                        getattr(result, "failed", 0),
+                        getattr(result, "desk_calls", 0),
+                    )
+            except Exception:
+                logger.exception("Thread event poller iteration failed")
+            if stop_event.wait(timeout=interval):
+                break
+        logger.info("Thread event poller stopped")
+
+    thread = threading.Thread(
+        target=_poll_loop,
+        name="thread-event-poller",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
 def run_scheduler(
     manifest_path: str | Path = "neuros.yaml",
     database_url: str | None = None,
     *,
     stop_event: threading.Event | None = None,
+    enable_event_poller: bool = True,
+    event_poll_seconds: float | None = None,
+    poll_fn: Callable[[], Any] | None = None,
 ) -> int:
     """Run the live DBOS cron scheduler until SIGINT/SIGTERM (or ``stop_event``)."""
     resolved_url = resolve_database_url(database_url)
@@ -532,8 +722,15 @@ def run_scheduler(
             "NEUROS_DBOS_DATABASE_URL, or DATABASE_URL (or pass --db-url)."
         )
 
+    resolved_poll_seconds = (
+        resolve_event_poll_seconds(event_poll_seconds)
+        if enable_event_poller
+        else 0.0
+    )
+
     app_name, specs = load_manifest_schedules(manifest_path)
     shutdown = stop_event or threading.Event()
+    poller_thread: threading.Thread | None = None
 
     def _handle_signal(signum: int, _frame: Any) -> None:
         logger.info("Received signal %s; shutting down DBOS scheduler...", signum)
@@ -557,9 +754,23 @@ def run_scheduler(
                 for r in registered
             ),
         )
+        if enable_event_poller and resolved_poll_seconds > 0.0:
+            effective_poll_fn = (
+                poll_fn
+                if poll_fn is not None
+                else lambda: run_thread_event_poll_once(database_url=resolved_url)
+            )
+            poller_thread = start_thread_event_poller(
+                shutdown,
+                interval_seconds=resolved_poll_seconds,
+                poll_fn=effective_poll_fn,
+            )
         while not shutdown.is_set():
             shutdown.wait(timeout=1.0)
     finally:
+        shutdown.set()
+        if poller_thread is not None:
+            poller_thread.join(timeout=5.0)
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGINT, prev_sigint)
             signal.signal(signal.SIGTERM, prev_sigterm)
@@ -605,6 +816,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Limit --once execution to specific workflow name(s) (repeatable)",
     )
     parser.add_argument(
+        "--event-poll-seconds",
+        type=float,
+        default=None,
+        help=(
+            "Background thread_events poll interval in seconds "
+            f"(default: {EVENT_POLL_ENV_VAR} or {DEFAULT_EVENT_POLL_SECONDS:g}; "
+            f"positive values clamped to >= {MIN_EVENT_POLL_SECONDS:g}; 0 disables)"
+        ),
+    )
+    parser.add_argument(
         "--log-level",
         default=os.environ.get("LOG_LEVEL", "INFO"),
         help="Python logging level (default: INFO)",
@@ -618,6 +839,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.workflows and not args.once:
         parser.error("--workflow is only supported with --once")
+
+    if args.event_poll_seconds is not None:
+        try:
+            resolve_event_poll_seconds(args.event_poll_seconds)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),
@@ -642,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
     return run_scheduler(
         manifest_path=args.manifest,
         database_url=args.db_url,
+        event_poll_seconds=args.event_poll_seconds,
     )
 
 
