@@ -729,6 +729,149 @@ def test_consensus_approved_market_open_live_execution_places_order() -> None:
     assert detail["status"] == "EXECUTED"
 
 
+def test_consensus_approved_preserves_open_risk_from_portfolio_snapshot() -> None:
+    """When account_state_fn is None, _resolve_account_state must preserve open risk/positions."""
+    store = _make_store()
+    market_open = datetime(2026, 4, 15, 10, 30, 0, tzinfo=US_EASTERN_TZ)
+    # Seeded NVDA memo has risk_usd=20.0 on active sleeve
+    thread_id, revision_id = _seed_open_thread(store, status="CONSENSUS_APPROVED", current_round=1)
+    transport = MockMCPTransport(agentic_allowed=True)
+    connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+    auto_executor = AutoExecutionPipeline(
+        store=store,
+        connector=connector,
+        env={"TRADING_COUNCIL_LIVE_EXECUTION": "1"},
+    )
+    engine, _ = _build_engine(store, lambda p, pr: (False, "", "unused"))
+    store.enqueue_thread_event(
+        thread_id=thread_id,
+        event_type="consensus_approved",
+        round_num=1,
+        payload={"revision_id": revision_id},
+        dedup_key=f"{thread_id}:r1:system:consensus_approved",
+    )
+
+    # Snapshot uses equity_usd alias and carries $390 open active risk + 1 experimental position.
+    # Adding the $20 risk NVDA trade pushes active risk to $410 > $400 COUNCIL.md cap.
+    snapshot = {
+        "account": {"equity_usd": 1000.0},
+        "positions": [
+            {
+                "ticker": "AAPL",
+                "sleeve": "active",
+                "value": 300.0,
+                "risk_usd": 350.0,
+            },
+            {
+                "ticker": "SOXL",
+                "sleeve": "experimental",
+                "value": 80.0,
+                "risk_usd": 40.0,
+            },
+        ],
+    }
+
+    dispatcher = ThreadEventDispatcher(
+        store=store,
+        ic_engine=engine,
+        auto_executor=auto_executor,
+        portfolio_snapshot_fn=lambda: snapshot,
+        account_state_fn=None,
+    )
+
+    resolved = dispatcher._resolve_account_state(snapshot)
+    assert resolved.equity_usd == 1000.0
+    assert resolved.open_active_positions == 1
+    assert resolved.open_active_risk_usd == 390.0
+    assert resolved.open_experimental_value_usd == 80.0
+
+    batch = dispatcher.process_pending_events(max_events=10, now=market_open)
+    assert batch.claimed == 1
+    assert batch.completed == 1
+    assert batch.failed == 0
+
+    called_tools = [name for name, _ in transport.tool_calls]
+    assert "review_equity_order" not in called_tools
+    assert "place_equity_order" not in called_tools
+
+    detail = store.get_thread_detail(thread_id)
+    assert detail is not None
+    assert detail["status"] == "CONSENSUS_APPROVED"
+    assert detail["execution_audit"]["status"] == "rejected_policy"
+
+
+def test_consensus_approved_skips_stale_round_with_zero_broker_calls() -> None:
+    """A stale-round consensus_approved event (round 1 while thread is at round 2) must be skipped."""
+    store = _make_store()
+    market_open = datetime(2026, 4, 15, 11, 15, 0, tzinfo=US_EASTERN_TZ)
+    thread_id, revision_id = _seed_open_thread(
+        store,
+        status="CONSENSUS_APPROVED",
+        current_round=2,
+        version_num=2,
+    )
+    transport = MockMCPTransport(agentic_allowed=True)
+    connector = RobinhoodMCPConnector(transport=transport, live_writes_enabled=True)
+    auto_executor = AutoExecutionPipeline(
+        store=store,
+        connector=connector,
+        env={"TRADING_COUNCIL_LIVE_EXECUTION": "1"},
+    )
+    engine, _ = _build_engine(store, lambda p, pr: (False, "", "unused"))
+    store.enqueue_thread_event(
+        thread_id=thread_id,
+        event_type="consensus_approved",
+        round_num=1,
+        payload={"revision_id": revision_id, "round_num": 1},
+        dedup_key=f"{thread_id}:r1:system:consensus_approved",
+    )
+    dispatcher = ThreadEventDispatcher(
+        store=store,
+        ic_engine=engine,
+        auto_executor=auto_executor,
+        account_state_fn=lambda: AccountState(equity_usd=1000.0),
+    )
+
+    batch = dispatcher.process_pending_events(max_events=10, now=market_open)
+    assert batch.claimed == 1
+    assert batch.completed == 1
+    assert batch.failed == 0
+    assert batch.events[0].action == "execution_skipped_stale_round"
+    assert batch.events[0].details["current_round"] == 2
+    assert batch.events[0].details["event_round"] == 1
+    assert transport.tool_calls == []
+
+    detail = store.get_thread_detail(thread_id)
+    assert detail is not None
+    assert detail["status"] == "CONSENSUS_APPROVED"
+
+
+def test_revision_or_challenge_normalizes_event_type() -> None:
+    """_handle_revision_or_challenge normalizes mixed-case/padded event_type consistently."""
+    store = _make_store()
+    thread_id, _ = _seed_open_thread(store, status="OPEN", current_round=2, version_num=2)
+
+    def _fail_if_called(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        raise AssertionError("Stale revision_requested must not invoke LLM")
+
+    engine, runner = _build_engine(store, _fail_if_called)
+    dispatcher = ThreadEventDispatcher(store=store, ic_engine=engine)
+    action, emitted, desk_calls, details = dispatcher._handle_revision_or_challenge(
+        {
+            "thread_id": thread_id,
+            "event_type": "  REVISION_REQUESTED  ",
+            "round_num": 1,
+        },
+        {},
+    )
+    assert action == "revision_skipped_stale_round"
+    assert emitted == ()
+    assert desk_calls == 0
+    assert details["current_round"] == 2
+    assert details["event_round"] == 1
+    assert len(runner.invocations) == 0
+
+
 # ------------------------------------------------------------------
 # 6. dedup_key Idempotency & max_rounds = 3 Cap
 # ------------------------------------------------------------------
