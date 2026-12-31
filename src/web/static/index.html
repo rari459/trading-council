@@ -680,6 +680,79 @@
       color: var(--text);
     }
 
+    /* Live Deliberation Activity & Subscribed Desks (v3.1) */
+    .activity-card {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      box-shadow: var(--shadow);
+    }
+
+    .activity-card-active {
+      border-color: var(--info);
+      background: linear-gradient(90deg, var(--info-bg), var(--bg-card) 55%);
+    }
+
+    .activity-card-idle {
+      border-color: var(--border);
+    }
+
+    .activity-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .activity-label {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .sub-chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .sub-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .event-status-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .event-status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+    }
+
     /* CIO Action Bar */
     .cio-bar {
       border: 1px solid var(--border);
@@ -954,6 +1027,7 @@
         if (s === "executed") return "pill pill-exec";
         if (
           s === "completed" ||
+          s === "done" ||
           s === "placed" ||
           s === "filled" ||
           s === "reviewed" ||
@@ -962,6 +1036,9 @@
           s === "consensus_approved"
         ) {
           return "pill pill-ok";
+        }
+        if (s === "processing") {
+          return "pill pill-info";
         }
         if (
           s === "running" ||
@@ -1819,6 +1896,132 @@
         ]);
       }
 
+      function rolePillClass(role) {
+        const r = String(role || "").toLowerCase();
+        if (r === "author") return "pill pill-ok";
+        if (r === "peer") return "pill pill-info";
+        if (r === "specialist") return "pill pill-purple";
+        return "pill";
+      }
+
+      function renderSubscribedDesksCard(detail) {
+        const subscriptions = Array.isArray(detail.subscriptions) ? detail.subscriptions : [];
+        const header = h("div", { className: "activity-header" }, [
+          h("div", { className: "badge-row" }, [
+            h("strong", { text: "Subscribed Desks" }),
+            h("span", { className: "pill", text: String(subscriptions.length) }),
+          ]),
+          h("span", {
+            className: "session-meta",
+            text: subscriptions.length
+              ? "Active desk subscribers on this IC thread"
+              : "No desks subscribed to this thread yet.",
+          }),
+        ]);
+
+        const children = [header];
+        if (subscriptions.length) {
+          const chipsWrap = h("div", { className: "sub-chips-wrap" });
+          for (const sub of subscriptions) {
+            const deskId = sub && sub.desk_id ? String(sub.desk_id) : "desk";
+            const role = sub && sub.role ? String(sub.role).toLowerCase() : "peer";
+            const chipTitle = sub && sub.subscribed_at
+              ? "Subscribed: " + fmtTimestamp(sub.subscribed_at)
+              : "";
+            chipsWrap.appendChild(
+              h("span", { className: "sub-chip", title: chipTitle }, [
+                h("span", { text: deskId }),
+                h("span", { className: rolePillClass(role), text: role }),
+              ])
+            );
+          }
+          children.push(chipsWrap);
+        }
+
+        return h("section", { className: "activity-card" }, children);
+      }
+
+      function renderDeliberationActivityBanner(detail) {
+        const activity =
+          detail.deliberation_activity && typeof detail.deliberation_activity === "object"
+            ? detail.deliberation_activity
+            : { label: "Idle", pending_count: 0, pending_desks: [] };
+        const label = activity.label ? String(activity.label) : "Idle";
+        const pendingCount = Number(activity.pending_count || 0);
+        const pendingDesks = Array.isArray(activity.pending_desks)
+          ? activity.pending_desks.filter(Boolean)
+          : [];
+        const events = Array.isArray(detail.events) ? detail.events : [];
+        const isActive = pendingCount > 0;
+
+        const children = [
+          h("div", { className: "activity-header" }, [
+            h("div", { className: "badge-row" }, [
+              h("span", {
+                className: isActive ? "pill pill-info" : "pill",
+                text: "Live Deliberation Activity",
+              }),
+              h("span", { className: "activity-label", text: label }),
+            ]),
+            h("span", {
+              className: isActive ? "pill pill-warn" : "pill pill-ok",
+              text: isActive ? pendingCount + " pending" : "Idle",
+            }),
+          ]),
+        ];
+
+        if (pendingDesks.length) {
+          const deskBadges = [h("span", { className: "session-meta", text: "Waiting on:" })];
+          for (const desk of pendingDesks) {
+            deskBadges.push(h("span", { className: "pill pill-warn", text: String(desk) }));
+          }
+          children.push(h("div", { className: "badge-row", style: { marginTop: "8px" } }, deskBadges));
+        }
+
+        if (events.length) {
+          const recentEvents = events.slice(-8).reverse();
+          const list = h("div", { className: "event-status-list" });
+          for (const ev of recentEvents) {
+            const evStatus = String((ev && ev.status) || "pending").toLowerCase();
+            const evType = String((ev && ev.event_type) || "event");
+            const targetDesk = ev && ev.target_desk_id ? String(ev.target_desk_id) : null;
+            const roundLabel = ev && ev.round_num ? "R" + ev.round_num : null;
+            const ts = (ev && (ev.processed_at || ev.created_at)) || null;
+            const leftItems = [
+              h("span", { className: statusPillClass(evStatus), text: evStatus }),
+              h("strong", { text: evType }),
+              targetDesk ? h("span", { className: "pill", text: targetDesk }) : null,
+              roundLabel ? h("span", { className: "pill", text: roundLabel }) : null,
+            ];
+            if (ev && ev.error_message) {
+              leftItems.push(
+                h("span", {
+                  style: { color: "var(--bad)" },
+                  text: String(ev.error_message),
+                })
+              );
+            }
+            list.appendChild(
+              h("div", { className: "event-status-row" }, [
+                h("div", { className: "badge-row" }, leftItems),
+                h("span", { className: "session-meta", text: fmtTimestamp(ts) }),
+              ])
+            );
+          }
+          children.push(list);
+        }
+
+        return h(
+          "section",
+          {
+            className: "activity-card " + (isActive ? "activity-card-active" : "activity-card-idle"),
+            role: "status",
+            "aria-live": "polite",
+          },
+          children
+        );
+      }
+
       async function submitThreadChallenge(threadId, action, bodyText, author) {
         showBanner("info", action === "veto" ? "Recording CIO veto..." : "Posting CIO comment...");
         const { ok, data } = await apiFetch(
@@ -1837,10 +2040,12 @@
         }
 
         showBanner(
-          action === "veto" ? "ok" : "ok",
+          "ok",
           action === "veto"
             ? "CIO veto recorded — thread status set to KILLED."
-            : "CIO comment posted to thread."
+            : data && data.event_id
+              ? "CIO comment posted — challenge event queued for originating desk."
+              : "CIO comment posted to thread."
         );
         if (data && data.thread) {
           state.selectedThreadDetail = data.thread;
@@ -1929,6 +2134,8 @@
         ]);
 
         els.detailRoot.appendChild(hero);
+        els.detailRoot.appendChild(renderDeliberationActivityBanner(detail));
+        els.detailRoot.appendChild(renderSubscribedDesksCard(detail));
         els.detailRoot.appendChild(renderThreadTimeline(detail));
         els.detailRoot.appendChild(governanceSection);
         els.detailRoot.appendChild(renderCioActionBar(detail));

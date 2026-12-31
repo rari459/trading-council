@@ -51,6 +51,9 @@ MAX_REQUEST_BODY_BYTES = 64 * 1024  # 64 KiB
 MAX_CHALLENGE_BODY_CHARS = 16_000
 MAX_CHALLENGE_AUTHOR_CHARS = 128
 VALID_CHALLENGE_ACTIONS = frozenset({"comment", "veto"})
+TERMINAL_THREAD_STATUSES = frozenset({"KILLED", "EXECUTED"})
+_ACTIVE_EVENT_STATUSES = frozenset({"pending", "processing"})
+_MAX_DETAIL_EVENTS = 50
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 INDEX_HTML_PATH = STATIC_DIR / "index.html"
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -226,11 +229,82 @@ def _invoke_trigger_fn(
     return trigger_fn(**kwargs)
 
 
+def _derive_deliberation_activity(events: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Derive a concise live deliberation activity summary from thread events."""
+    active_events = [
+        ev
+        for ev in events
+        if isinstance(ev, Mapping)
+        and str(ev.get("status") or "").strip().lower() in _ACTIVE_EVENT_STATUSES
+    ]
+    pending_count = len(active_events)
+    if pending_count == 0:
+        return {
+            "label": "Idle",
+            "pending_count": 0,
+            "pending_desks": [],
+        }
+
+    pending_desks: list[str] = []
+    seen_desks: set[str] = set()
+    active_types: set[str] = set()
+    for ev in active_events:
+        etype = str(ev.get("event_type") or "").strip().lower()
+        if etype:
+            active_types.add(etype)
+        desk = ev.get("target_desk_id")
+        if isinstance(desk, str):
+            cleaned_desk = desk.strip()
+            if cleaned_desk and cleaned_desk not in seen_desks:
+                seen_desks.add(cleaned_desk)
+                pending_desks.append(cleaned_desk)
+
+    if "cio_challenge" in active_types:
+        label = "CIO challenge queued..."
+    elif "consensus_approved" in active_types:
+        label = "Execution queued..."
+    elif "revision_requested" in active_types:
+        label = "Revision requested..."
+    elif "memo_posted" in active_types:
+        label = "Waiting on peer desks..."
+    elif "peer_replied" in active_types:
+        label = "Evaluating peer replies..."
+    else:
+        label = "Deliberation active..."
+
+    return {
+        "label": label,
+        "pending_count": pending_count,
+        "pending_desks": pending_desks,
+    }
+
+
+def _select_detail_events(raw_events: list[Any]) -> list[Any]:
+    """Return all active (pending/processing) events plus recent event history."""
+    if len(raw_events) <= _MAX_DETAIL_EVENTS:
+        return raw_events
+    recent_tail = raw_events[-_MAX_DETAIL_EVENTS:]
+    tail_ids = {
+        ev.get("event_id")
+        for ev in recent_tail
+        if isinstance(ev, Mapping) and ev.get("event_id") is not None
+    }
+    missing_active = [
+        ev
+        for ev in raw_events[:-_MAX_DETAIL_EVENTS]
+        if isinstance(ev, Mapping)
+        and str(ev.get("status") or "").strip().lower() in _ACTIVE_EVENT_STATUSES
+        and ev.get("event_id") not in tail_ids
+    ]
+    return missing_active + recent_tail
+
+
 def _format_thread_detail(detail: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize a v3 research thread detail payload for the HTTP API.
+    """Normalize a v3/v3.1 research thread detail payload for the HTTP API.
 
     Exposes ``memo_revisions`` alongside ``revisions`` (and guarantees list
-    fields for ``replies``, ``citations``, and ``desk_runs``) while preserving
+    fields for ``replies``, ``citations``, ``desk_runs``, ``subscriptions``,
+    and ``events``), derives ``deliberation_activity``, and preserves
     ``policy_audit`` and ``execution_audit``.
     """
     formatted = dict(detail)
@@ -240,6 +314,10 @@ def _format_thread_detail(detail: Mapping[str, Any]) -> dict[str, Any]:
     formatted["replies"] = list(formatted.get("replies") or [])
     formatted["citations"] = list(formatted.get("citations") or [])
     formatted["desk_runs"] = list(formatted.get("desk_runs") or [])
+    formatted["subscriptions"] = list(formatted.get("subscriptions") or [])
+    events = _select_detail_events(list(formatted.get("events") or []))
+    formatted["events"] = events
+    formatted["deliberation_activity"] = _derive_deliberation_activity(events)
     formatted.setdefault("policy_audit", None)
     formatted.setdefault("execution_audit", None)
     return formatted
@@ -962,10 +1040,8 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(HTTPStatus.NOT_FOUND, "Thread not found")
             return
 
-        if (
-            action == "veto"
-            and str(thread.get("status") or "").strip().upper() == "EXECUTED"
-        ):
+        current_status = str(thread.get("status") or "").strip().upper()
+        if action == "veto" and current_status == "EXECUTED":
             self._send_error_json(
                 HTTPStatus.CONFLICT,
                 "Cannot veto a thread that has already been executed",
@@ -984,6 +1060,17 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
             revision_id=revision_id,
             rationale=body_text,
         )
+
+        event_id: str | None = None
+        if action == "comment" and current_status not in TERMINAL_THREAD_STATUSES:
+            event_id = self.server.store.enqueue_thread_event(
+                thread_id=thread_id,
+                event_type="cio_challenge",
+                target_desk_id=thread.get("originating_desk"),
+                round_num=round_num,
+                payload={"reply_id": reply_id, "author": author, "body": body_text},
+                dedup_key=f"{thread_id}:cio_challenge:{reply_id}",
+            )
 
         if action == "veto":
             existing_audit = thread.get("policy_audit")
@@ -1019,6 +1106,7 @@ class CouncilRequestHandler(BaseHTTPRequestHandler):
                 "action": action,
                 "verdict": verdict,
                 "reply_id": reply_id,
+                "event_id": event_id,
                 "status": formatted["status"] if formatted is not None else thread["status"],
                 "thread": formatted,
             },

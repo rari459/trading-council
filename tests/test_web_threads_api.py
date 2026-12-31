@@ -591,6 +591,7 @@ def test_thread_challenge_rejects_veto_on_executed_thread_but_allows_comment(tmp
         assert detail["replies"][0]["reply_id"] == "rep-aapl-1"
 
         # Comment on EXECUTED thread still succeeds as a post-trade CIO note
+        # without enqueueing a cio_challenge event (terminal thread)
         status, _hdrs, comment_resp = _http_json(
             base_url,
             f"/api/threads/{tid}/challenge",
@@ -606,9 +607,11 @@ def test_thread_challenge_rejects_veto_on_executed_thread_but_allows_comment(tmp
         assert comment_resp["action"] == "comment"
         assert comment_resp["verdict"] == "CIO_COMMENT"
         assert comment_resp["status"] == "EXECUTED"
+        assert comment_resp["event_id"] is None
         assert len(comment_resp["thread"]["replies"]) == 2
         assert comment_resp["thread"]["replies"][-1]["verdict"] == "CIO_COMMENT"
         assert comment_resp["thread"]["policy_audit"] == original_policy_audit
+        assert store.list_thread_events(tid) == []
     store.close()
 
 
@@ -746,4 +749,212 @@ def test_threads_trigger_validation_and_error_sanitization() -> None:
         assert snap["running"] is False
         assert snap["last_error"] == "IC pass execution failed"
         assert "secret" not in (snap["last_error"] or "")
+    store.close()
+
+
+def test_thread_challenge_enqueues_cio_challenge_event_and_veto_does_not(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'cio_events.db'}")
+    with _running_server(store) as (_server, base_url):
+        ids = _seed_sample_threads(store)
+        tid = ids["nvda"]
+
+        # 1. Comment on active (IN_REVISION) thread enqueues cio_challenge targeting originating_desk
+        status, _hdrs, comment_resp = _http_json(
+            base_url,
+            f"/api/threads/{tid}/challenge",
+            method="POST",
+            payload={
+                "action": "comment",
+                "body": "Check gross margin sensitivity to H2 datacenter mix.",
+                "author": "Murari (CIO)",
+            },
+        )
+        assert status == 200
+        assert comment_resp["ok"] is True
+        assert comment_resp["action"] == "comment"
+        assert comment_resp["event_id"] is not None
+        event_id = comment_resp["event_id"]
+        reply_id = comment_resp["reply_id"]
+
+        events = store.list_thread_events(tid)
+        assert len(events) == 1
+        ev = events[0]
+        assert ev["event_id"] == event_id
+        assert ev["event_type"] == "cio_challenge"
+        assert ev["target_desk_id"] == "quant_technicals"
+        assert ev["round_num"] == 2
+        assert ev["status"] == "pending"
+        assert ev["dedup_key"] == f"{tid}:cio_challenge:{reply_id}"
+        assert ev["payload"] == {
+            "reply_id": reply_id,
+            "author": "Murari (CIO)",
+            "body": "Check gross margin sensitivity to H2 datacenter mix.",
+        }
+
+        # Returned thread detail reflects the queued CIO challenge activity
+        activity = comment_resp["thread"]["deliberation_activity"]
+        assert activity == {
+            "label": "CIO challenge queued...",
+            "pending_count": 1,
+            "pending_desks": ["quant_technicals"],
+        }
+        assert len(comment_resp["thread"]["events"]) == 1
+
+        # 2. Veto kills thread without enqueueing any cio_challenge event
+        status, _hdrs, veto_resp = _http_json(
+            base_url,
+            f"/api/threads/{tid}/challenge",
+            method="POST",
+            payload={
+                "action": "veto",
+                "body": "Stand down ahead of macro print.",
+                "author": "Murari (CIO)",
+            },
+        )
+        assert status == 200
+        assert veto_resp["status"] == "KILLED"
+        assert veto_resp["event_id"] is None
+        assert len(store.list_thread_events(tid)) == 1
+
+        # 3. Comment on terminal KILLED thread does not enqueue cio_challenge
+        status, _hdrs, post_kill_resp = _http_json(
+            base_url,
+            f"/api/threads/{tid}/challenge",
+            method="POST",
+            payload={
+                "action": "comment",
+                "body": "Post-mortem note on killed thread.",
+                "author": "CIO",
+            },
+        )
+        assert status == 200
+        assert post_kill_resp["status"] == "KILLED"
+        assert post_kill_resp["event_id"] is None
+        assert len(store.list_thread_events(tid)) == 1
+    store.close()
+
+
+def test_thread_detail_returns_subscriptions_events_and_deliberation_activity(tmp_path) -> None:
+    store = CouncilStore(dsn=f"sqlite:///{tmp_path / 'sub_activity.db'}")
+    with _running_server(store) as (_server, base_url):
+        tid = store.create_thread(
+            title="AVGO Custom Silicon Expansion",
+            originating_desk="fundamental_balance_sheet",
+            memo_kind="trade_pick",
+            symbol="AVGO",
+            status="OPEN",
+            current_round=1,
+            thread_id="thread-avgo-v31",
+        )
+        store.subscribe_desks_to_thread(
+            tid,
+            [
+                ("fundamental_balance_sheet", "author"),
+                ("risk_red_team", "peer"),
+                ("quant_technicals", "peer"),
+                ("options_structure", "specialist"),
+            ],
+            subscribed_at="2026-12-30T15:00:00+00:00",
+        )
+
+        # Initially idle with 4 subscribed desks and no events
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert len(detail["subscriptions"]) == 4
+        assert {
+            (s["desk_id"], s["role"]) for s in detail["subscriptions"]
+        } == {
+            ("fundamental_balance_sheet", "author"),
+            ("risk_red_team", "peer"),
+            ("quant_technicals", "peer"),
+            ("options_structure", "specialist"),
+        }
+        assert all(s.get("subscribed_at") for s in detail["subscriptions"])
+        assert detail["events"] == []
+        assert detail["deliberation_activity"] == {
+            "label": "Idle",
+            "pending_count": 0,
+            "pending_desks": [],
+        }
+
+        # Pending memo_posted events -> "Waiting on peer desks..."
+        ev_peer_1 = store.enqueue_thread_event(
+            thread_id=tid,
+            event_type="memo_posted",
+            target_desk_id="risk_red_team",
+            round_num=1,
+            payload={"version_num": 1},
+            dedup_key=f"{tid}:memo_posted:1:risk_red_team",
+        )
+        ev_peer_2 = store.enqueue_thread_event(
+            thread_id=tid,
+            event_type="memo_posted",
+            target_desk_id="quant_technicals",
+            round_num=1,
+            payload={"version_num": 1},
+            dedup_key=f"{tid}:memo_posted:1:quant_technicals",
+        )
+        assert ev_peer_1 and ev_peer_2
+
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert len(detail["events"]) == 2
+        assert detail["deliberation_activity"] == {
+            "label": "Waiting on peer desks...",
+            "pending_count": 2,
+            "pending_desks": ["risk_red_team", "quant_technicals"],
+        }
+
+        # Complete peer events and enqueue revision_requested -> "Revision requested..."
+        store.complete_thread_event(ev_peer_1)
+        store.complete_thread_event(ev_peer_2)
+        ev_rev = store.enqueue_thread_event(
+            thread_id=tid,
+            event_type="revision_requested",
+            target_desk_id="fundamental_balance_sheet",
+            round_num=1,
+            payload={"gaps": ["Check debt maturity schedule"]},
+            dedup_key=f"{tid}:revision_requested:1",
+        )
+        assert ev_rev
+
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert len(detail["events"]) == 3
+        assert detail["deliberation_activity"] == {
+            "label": "Revision requested...",
+            "pending_count": 1,
+            "pending_desks": ["fundamental_balance_sheet"],
+        }
+
+        # Complete revision and enqueue consensus_approved -> "Execution queued..."
+        store.complete_thread_event(ev_rev)
+        ev_exec = store.enqueue_thread_event(
+            thread_id=tid,
+            event_type="consensus_approved",
+            target_desk_id=None,
+            round_num=2,
+            payload={"approvals": 2, "total": 2},
+            dedup_key=f"{tid}:consensus_approved:2",
+        )
+        assert ev_exec
+
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert detail["deliberation_activity"] == {
+            "label": "Execution queued...",
+            "pending_count": 1,
+            "pending_desks": [],
+        }
+
+        # Complete execution event -> "Idle" while preserving recent events
+        store.complete_thread_event(ev_exec)
+        status, _hdrs, detail = _http_json(base_url, f"/api/threads/{tid}")
+        assert status == 200
+        assert len(detail["events"]) == 4
+        assert detail["deliberation_activity"] == {
+            "label": "Idle",
+            "pending_count": 0,
+            "pending_desks": [],
+        }
     store.close()
