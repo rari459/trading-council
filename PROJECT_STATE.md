@@ -1,7 +1,7 @@
 # PROJECT_STATE.md — Trading Council v3.1
 
 Canonical 1-page project state owned by NeurOs Lead (strictly <= 80 lines).
-Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` | Active Epic: `NEU-222` (v3.1) | Completed: `NEU-187` (v3)
+Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` | Completed: `NEU-187` (v3), `NEU-222` (v3.1)
 
 ## 1. Completed Milestones
 - **v1 Core Engine & Live DBOS Scheduler** (`df78c1c`, `9f5d4ce`): `src/policy.py`, `src/reconciler.py`, `src/scorer.py`, 4 workflows, `scheduler.py`.
@@ -31,6 +31,7 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - **v3.1 Slice 4 Hardening (`NEU-238`, review `NEU-239` APPROVED, merged `42626ee`)**: Preserved open risk accounting via `build_account_state_from_snapshot` in `ThreadEventDispatcher._resolve_account_state` & added stale-round guard in `_handle_consensus_approved` (`src/deliberation/thread_dispatcher.py`, `tests/test_thread_dispatcher.py`; `438 passed` full suite).
 - **v3.1 Slice 5A (`NEU-228`, review `NEU-240` APPROVED, merged `f692341`)**: Always-On Thread Subscription Poller (`scheduler.py`, `tests/test_scheduler.py`; `DEFAULT_EVENT_POLL_SECONDS=20.0`, `TRADING_COUNCIL_EVENT_POLL_SECONDS`, `--event-poll-seconds`, `resolve_event_poll_seconds`, `run_thread_event_poll_once`, `start_thread_event_poller`; `460 passed` full suite).
 - **v3.1 Slice 4B (`NEU-236`, review `NEU-241` APPROVED, merged `f039f84`)**: Raised `MAX_VERSION_NUM=10` & `DEFAULT_MAX_ROUNDS=8` (`TRADING_COUNCIL_MAX_ROUNDS` env, `resolve_max_rounds`) across `src/deliberation/{ic_models,__init__,ic_engine,thread_dispatcher}.py` and tests (`468 passed` full suite).
+- **v3.1 Slice 6 (`NEU-229`, review `NEU-242` APPROVED, merged `8c0b745`)**: Full v3.1 Event-Driven Thread Subscriptions E2E Verification Suite (`tests/test_v31_thread_subscriptions.py`; 9 E2E scenarios covering full event-driven loop, multi-round v4+/v8, CIO challenge wakeup, dedup idempotency, `max_rounds` loop cap, market-hours queueing, fail-closed auto-execution, and scheduler poller; `477 passed` full suite).
 
 ## 2. Key Modules & Interfaces
 - `src/policy.py`: `PolicyEngine.evaluate(OrderIntent, AccountState) -> PolicyDecision` (immutable `COUNCIL.md` hard limits: GOOGL/GOOG ban, $400 active risk, sleeve caps, 15/wk, PDT <=3/5d, kill switch $750/$500, 30d wash sale, options OI>=100 & spread<10%, 21-DTE long options, no naked shorts).
@@ -53,4 +54,4 @@ Repo: `/paperclip/neuros/trading-council` | Upstream: `rari459/trading-council` 
 - None currently open.
 
 ## 5. Active / Next Milestone
-- **Trading Council v3.1 (`NEU-222`) — FINAL SLICE:** Event-Driven Subscribed Thread Deliberation. Merged: Slice 1 (`NEU-223`, `4efa50b`), Slice 2 (`NEU-224`, `b688745`), Slice 3 (`NEU-225`, `d868ba0`), Slice 5B (`NEU-226`, `63738d6`), Slice 3 Hardening (`NEU-233`, `3af2ce4`), Slice 4 (`NEU-227`, `eb233be`), Slice 4 Hardening (`NEU-238`, `42626ee`), Slice 5A (`NEU-228`, `f692341`), Slice 4B (`NEU-236`, `f039f84`; `468 passed` full suite). Active: `NEU-229` (Slice 6 — E2E suite, `todo`).
+- **Trading Council v3.1 (`NEU-222`) — COMPLETE:** All v3.1 slices and hardening passes independently reviewed by `NeurOs Reviewer` and merged into `main` (`8c0b745`; `477 passed` full suite, `0` `neuros` imports in `src/`). Ready for next epic.
