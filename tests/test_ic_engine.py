@@ -1284,3 +1284,437 @@ def test_run_revision_loop_fails_closed_at_max_version_num() -> None:
     memories = store.query_ic_memory(outcome="KILLED", thread_id=tid)
     assert len(memories) == 1
     assert f"v{MAX_VERSION_NUM}" in memories[0]["summary"]
+
+
+# ------------------------------------------------------------------
+# Test 8: v3.1 Slice 3 — Subscriptions, Event Emission & Single-Desk Hooks
+# ------------------------------------------------------------------
+
+
+def test_run_origination_subscribes_desks_and_emits_idempotent_memo_posted_events() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+
+    def handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        desk_id = _extract_desk_from_prompt(prompt)
+        return (
+            True,
+            _make_memo_json(
+                desk_id=desk_id,
+                version_num=1,
+                title="NVDA 45-DTE Call Debit Spread",
+                symbol="NVDA",
+                asset_type="debit_spread",
+                thesis="Defined-risk 45 DTE call debit spread capturing IV skew.",
+            ),
+            None,
+        )
+
+    runner = ScriptedProviderRunner(handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+
+    orig = engine.run_origination(
+        {"equity": 5000.0},
+        symbols=["NVDA"],
+        desks=["quant_technicals"],
+        run_date="2026-12-30",
+        seed="v31-orig-events",
+        emit_events=True,
+    )
+    assert len(orig.threads) == 1
+    tid = orig.threads[0].thread_id
+    rev_id = orig.threads[0].revision_id
+    assert "options_structure" in orig.threads[0].specialist_desks
+
+    subs = store.list_thread_subscriptions(tid)
+    role_by_desk = {s["desk_id"]: s["role"] for s in subs}
+    assert role_by_desk["quant_technicals"] == "author"
+    assert role_by_desk["macro_catalyst"] == "peer"
+    assert role_by_desk["fundamental_balance_sheet"] == "peer"
+    assert role_by_desk["risk_red_team"] == "peer"
+    assert role_by_desk["options_structure"] == "specialist"
+
+    events = store.list_thread_events(tid)
+    expected_peers = {
+        "macro_catalyst",
+        "fundamental_balance_sheet",
+        "risk_red_team",
+        "options_structure",
+    }
+    assert len(events) == len(expected_peers)
+    assert {e["target_desk_id"] for e in events} == expected_peers
+    for ev in events:
+        assert ev["event_type"] == "memo_posted"
+        assert ev["round_num"] == 1
+        assert ev["status"] == "pending"
+        assert ev["dedup_key"] == f"{tid}:r1:{ev['target_desk_id']}:memo_posted"
+        assert ev["payload"] == {"revision_id": rev_id, "round_num": 1}
+
+    # Re-emitting for the same (thread, round, peers) must be idempotent.
+    dup_ids = engine.emit_memo_posted_events(
+        thread_id=tid,
+        round_num=1,
+        revision_id=rev_id,
+        peer_desks=sorted(expected_peers),
+    )
+    assert dup_ids == []
+    assert len(store.list_thread_events(tid)) == len(expected_peers)
+
+    # With emit_events=False, desks are still subscribed but no events are enqueued.
+    orig_silent = engine.run_origination(
+        {"equity": 5000.0},
+        symbols=["NVDA"],
+        desks=["quant_technicals"],
+        run_date="2026-12-30",
+        seed="v31-orig-silent",
+        emit_events=False,
+    )
+    tid2 = orig_silent.threads[0].thread_id
+    assert len(store.list_thread_subscriptions(tid2)) == 5
+    assert store.list_thread_events(tid2) == []
+
+
+def test_run_single_peer_reply_persists_and_evaluates_consensus_on_completion() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+
+    verdicts_by_desk: dict[str, tuple[str, list[str]]] = {
+        "macro_catalyst": ("APPROVE", []),
+        "quant_technicals": ("APPROVE", []),
+        "risk_red_team": ("REVISE", ["Tighten stop loss"]),
+    }
+
+    def handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        desk_id = _extract_desk_from_prompt(prompt)
+        if "IC Memo Origination (v1)" in prompt:
+            return (
+                True,
+                _make_memo_json(
+                    desk_id=desk_id,
+                    version_num=1,
+                    title="MSFT Margin Compounder",
+                    symbol="MSFT",
+                    thesis="Steady enterprise margin expansion with strong cash flow.",
+                ),
+                None,
+            )
+        if "Adversarial Red-Team Review" in prompt:
+            verdict, gaps = verdicts_by_desk[desk_id]
+            return (
+                True,
+                _make_reply_json(
+                    desk_id=desk_id,
+                    verdict=verdict,
+                    confidence=0.82,
+                    rationale=f"Independent check from {desk_id}.",
+                    gaps=gaps,
+                ),
+                None,
+            )
+        raise AssertionError(f"Unexpected prompt for {desk_id}")
+
+    runner = ScriptedProviderRunner(handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+    )
+
+    orig = engine.run_origination(
+        {"equity": 5000.0},
+        symbols=["MSFT"],
+        desks=["fundamental_balance_sheet"],
+        run_date="2026-12-30",
+        seed="v31-single-peer",
+    )
+    tid = orig.threads[0].thread_id
+    rev_id = orig.threads[0].revision_id
+
+    # Originating desk cannot submit a peer reply to its own thread.
+    with pytest.raises(ValueError, match="Originating desk"):
+        engine.run_single_peer_reply(
+            thread_id=tid,
+            round_num=1,
+            desk_id="fundamental_balance_sheet",
+            revision_id=rev_id,
+        )
+
+    # Peer 1 replies: round not yet complete.
+    r1 = engine.run_single_peer_reply(
+        thread_id=tid,
+        round_num=1,
+        desk_id="macro_catalyst",
+        revision_id=rev_id,
+        run_date="2026-12-30",
+        seed="v31-single-peer",
+    )
+    assert r1["reply"] is not None
+    assert r1["reply"].verdict == "APPROVE"
+    assert r1["desk_run"].status == "ok"
+    assert r1["round_complete"] is False
+    assert r1["evaluation"] is None
+    detail = store.get_thread_detail(tid)
+    assert detail is not None
+    assert detail["status"] == "OPEN"
+    assert len(detail["replies"]) == 1
+    assert any(c["reply_id"] == r1["reply_id"] for c in detail["citations"])
+
+    # Peer 2 replies: still waiting on peer 3.
+    r2 = engine.run_single_peer_reply(
+        thread_id=tid,
+        round_num=1,
+        desk_id="quant_technicals",
+        revision_id=rev_id,
+        run_date="2026-12-30",
+        seed="v31-single-peer",
+    )
+    assert r2["round_complete"] is False
+    assert r2["evaluation"] is None
+
+    # Peer 3 replies: all subscribed peers have replied -> consensus evaluated (2/3 APPROVE).
+    r3 = engine.run_single_peer_reply(
+        thread_id=tid,
+        round_num=1,
+        desk_id="risk_red_team",
+        revision_id=rev_id,
+        run_date="2026-12-30",
+        seed="v31-single-peer",
+    )
+    assert r3["round_complete"] is True
+    assert r3["evaluation"] is not None
+    assert r3["evaluation"].next_status == "CONSENSUS_APPROVED"
+    assert r3["evaluation"].approvals == 2
+    assert r3["evaluation"].revises == 1
+
+    final_detail = store.get_thread_detail(tid)
+    assert final_detail is not None
+    assert final_detail["status"] == "CONSENSUS_APPROVED"
+    assert len(final_detail["replies"]) == 3
+    assert len(final_detail["desk_runs"]) == 4  # 1 origination + 3 peers
+
+    # Verify KILLED path also records ic_memory via run_single_peer_reply.
+    verdicts_by_desk["macro_catalyst"] = ("REJECT", [])
+    verdicts_by_desk["quant_technicals"] = ("REJECT", [])
+    verdicts_by_desk["risk_red_team"] = ("APPROVE", [])
+    orig_kill = engine.run_origination(
+        {"equity": 5000.0},
+        symbols=["MSFT"],
+        desks=["fundamental_balance_sheet"],
+        run_date="2026-12-30",
+        seed="v31-single-kill",
+    )
+    tid_kill = orig_kill.threads[0].thread_id
+    engine.run_single_peer_reply(thread_id=tid_kill, round_num=1, desk_id="macro_catalyst")
+    engine.run_single_peer_reply(thread_id=tid_kill, round_num=1, desk_id="quant_technicals")
+    rk = engine.run_single_peer_reply(thread_id=tid_kill, round_num=1, desk_id="risk_red_team")
+    assert rk["round_complete"] is True
+    assert rk["evaluation"] is not None
+    assert rk["evaluation"].next_status == "KILLED"
+    assert rk["memory_id"] is not None
+    assert len(store.query_ic_memory(outcome="KILLED", thread_id=tid_kill)) == 1
+
+
+def test_run_single_revision_posts_v2_with_cio_challenge_and_emits_round2_events() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+    seen_revision_prompts: list[str] = []
+
+    def handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        desk_id = _extract_desk_from_prompt(prompt)
+        if "IC Memo Origination (v1)" in prompt:
+            return (
+                True,
+                _make_memo_json(
+                    desk_id=desk_id,
+                    version_num=1,
+                    title="NVDA Earnings Momentum",
+                    symbol="NVDA",
+                    thesis="Initial v1 thesis.",
+                ),
+                None,
+            )
+        if "Adversarial Red-Team Review" in prompt:
+            verdict = "REVISE" if desk_id in ("risk_red_team", "quant_technicals") else "APPROVE"
+            gaps = ["Confirm 3-month technical support level"] if verdict == "REVISE" else []
+            return (
+                True,
+                _make_reply_json(
+                    desk_id=desk_id,
+                    verdict=verdict,
+                    confidence=0.74,
+                    rationale="Need stronger risk and support confirmation.",
+                    gaps=gaps,
+                ),
+                None,
+            )
+        if "IC Memo Revision (v2)" in prompt:
+            seen_revision_prompts.append(prompt)
+            return (
+                True,
+                _make_memo_json(
+                    desk_id=desk_id,
+                    version_num=2,
+                    title="NVDA Earnings Momentum",
+                    symbol="NVDA",
+                    thesis="Revised v2 incorporating CIO options IV skew check and support level.",
+                    changes_summary="Addressed peer technical support gap and CIO options IV skew challenge.",
+                ),
+                None,
+            )
+        raise AssertionError(f"Unexpected prompt for {desk_id}")
+
+    runner = ScriptedProviderRunner(handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+        max_rounds=3,
+    )
+
+    orig = engine.run_origination(
+        {"equity": 5000.0},
+        symbols=["NVDA"],
+        desks=["fundamental_balance_sheet"],
+        run_date="2026-12-30",
+        seed="v31-single-rev",
+    )
+    tid = orig.threads[0].thread_id
+
+    for peer in ("macro_catalyst", "quant_technicals", "risk_red_team"):
+        engine.run_single_peer_reply(
+            thread_id=tid,
+            round_num=1,
+            desk_id=peer,
+            run_date="2026-12-30",
+            seed="v31-single-rev",
+        )
+    detail_r1 = store.get_thread_detail(tid)
+    assert detail_r1 is not None
+    assert detail_r1["status"] == "IN_REVISION"
+
+    cio_msg = "Quantify options implied volatility skew before sizing up."
+    rev_res = engine.run_single_revision(
+        thread_id=tid,
+        portfolio_snapshot={"equity": 5000.0},
+        trigger_reason="cio_challenge",
+        cio_challenge_body=cio_msg,
+        emit_events=True,
+        run_date="2026-12-30",
+        seed="v31-single-rev",
+    )
+    assert rev_res["revised"] is True
+    assert rev_res["round_num"] == 2
+    assert rev_res["memo"].version_num == 2
+    # v2 mentions "options IV skew" so options_structure specialist is newly subscribed too (3 core + 1 specialist).
+    assert len(rev_res["emitted_event_ids"]) == 4
+    assert len(seen_revision_prompts) == 1
+    assert cio_msg in seen_revision_prompts[0]
+    assert "Confirm 3-month technical support level" in seen_revision_prompts[0]
+
+    # Options keyword in CIO challenge should have pulled option chains in follow-up research.
+    assert any(name == "get_option_chains" for name, _ in connector.calls)
+
+    detail_r2 = store.get_thread_detail(tid)
+    assert detail_r2 is not None
+    assert detail_r2["current_round"] == 2
+    assert detail_r2["latest_revision_id"] == rev_res["revision_id"]
+    assert [r["version_num"] for r in detail_r2["revisions"]] == [1, 2]
+
+    r2_events = [e for e in store.list_thread_events(tid) if e["round_num"] == 2]
+    assert len(r2_events) == 4
+    assert {e["target_desk_id"] for e in r2_events} == {
+        "macro_catalyst",
+        "quant_technicals",
+        "risk_red_team",
+        "options_structure",
+    }
+    for ev in r2_events:
+        assert ev["event_type"] == "memo_posted"
+        assert ev["dedup_key"] == f"{tid}:r2:{ev['target_desk_id']}:memo_posted"
+        assert ev["payload"] == {"revision_id": rev_res["revision_id"], "round_num": 2}
+
+
+def test_run_single_revision_enforces_max_rounds_and_terminal_statuses() -> None:
+    store = _make_store()
+    connector = MockResearchConnector()
+    toolkit = ResearchToolkit(connector, clock=_fixed_clock)
+    registry = DeskRegistry()
+
+    def unexpected_handler(provider: str, prompt: str) -> tuple[bool, str, str | None]:
+        raise AssertionError(f"Router must not be called for refused revision: {prompt[:80]}")
+
+    runner = ScriptedProviderRunner(unexpected_handler)
+    router = ProviderPoolRouter(runner=runner, registry=registry)
+    engine = InvestmentCommitteeEngine(
+        desk_registry=registry,
+        router=router,
+        research_toolkit=toolkit,
+        store=store,
+        max_rounds=3,
+    )
+
+    def _seed_thread(status: str, current_round: int, version_num: int = 1) -> str:
+        tid = store.create_thread(
+            title=f"Thread {status} r{current_round}",
+            originating_desk="quant_technicals",
+            memo_kind="trade_pick",
+            symbol="NVDA",
+            status=status,
+            current_round=current_round,
+        )
+        store.save_memo_revision(
+            tid,
+            version_num=version_num,
+            desk_id="quant_technicals",
+            thesis="Seeded thesis.",
+            memo_kind="trade_pick",
+            evidence=["Seeded evidence"],
+            trade_params={
+                "action": "buy",
+                "asset_type": "stock",
+                "entry_price": 126.5,
+                "stop_price": 119.0,
+                "target_price": 145.0,
+                "quantity": 10,
+                "risk_usd": 75.0,
+            },
+            bear_case="Seeded bear case.",
+            update_thread=True,
+        )
+        return tid
+
+    # Round 3 == max_rounds (3) -> refused with max_rounds_reached
+    tid_max = _seed_thread("IN_REVISION", current_round=3, version_num=3)
+    res_max = engine.run_single_revision(thread_id=tid_max)
+    assert res_max["revised"] is False
+    assert res_max["reason"] == "max_rounds_reached"
+
+    # Terminal KILLED -> refused
+    tid_killed = _seed_thread("KILLED", current_round=1, version_num=1)
+    res_killed = engine.run_single_revision(thread_id=tid_killed)
+    assert res_killed["revised"] is False
+    assert "KILLED" in res_killed["reason"]
+
+    # Terminal EXECUTED -> refused
+    tid_exec = _seed_thread("EXECUTED", current_round=1, version_num=1)
+    res_exec = engine.run_single_revision(thread_id=tid_exec)
+    assert res_exec["revised"] is False
+    assert "EXECUTED" in res_exec["reason"]
+
+    assert runner.invocations == []
