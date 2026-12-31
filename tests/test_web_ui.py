@@ -648,4 +648,16 @@ def test_v3_ic_board_ui_csp_zero_cdn_and_hooks(tmp_path) -> None:
         assert "if (state.selectedThreadId !== threadId) return;" in html
         assert "if (state.selectedSessionId !== sessionId) return;" in html
         assert "threadsRequestSeq" in html
+
+        # v3.1 (NEU-226): Subscribed Desks chips & Live Deliberation Activity banner
+        assert "Subscribed Desks" in html
+        assert "Live Deliberation Activity" in html
+        assert "renderSubscribedDesksCard" in html
+        assert "renderDeliberationActivityBanner" in html
+        assert "deliberation_activity" in html
+        assert "pending_desks" in html
+        assert "sub-chip" in html
+        assert "event-status-row" in html
+        for role_name in ('"author"', '"peer"', '"specialist"'):
+            assert role_name in html
     store.close()
