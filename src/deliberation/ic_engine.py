@@ -14,10 +14,12 @@ Orchestrates the full three-stage Investment Committee deliberation lifecycle:
    `desk_runs`, evaluates round consensus via `evaluate_round_consensus(...)`,
    and updates thread status (`CONSENSUS_APPROVED`, `IN_REVISION`, or `KILLED`).
 3. Revision Loop (`run_revision_loop` / `run_full_ic_cycle`): iterates up to
-   `max_rounds` (default 3) for `IN_REVISION` threads — gathering targeted
-   follow-up research for open `REVISE` gaps, publishing Memo v2/v3, and
-   re-running peer verification until `CONSENSUS_APPROVED` or `KILLED`. When a
-   thread is `KILLED`, records a concise institutional lesson in `ic_memory`.
+   `max_rounds` (default `DEFAULT_MAX_ROUNDS = 8`, configurable via
+   `TRADING_COUNCIL_MAX_ROUNDS` in `1..MAX_VERSION_NUM`) for `IN_REVISION`
+   threads — gathering targeted follow-up research for open `REVISE` gaps,
+   publishing Memo v2..v10, and re-running peer verification until
+   `CONSENSUS_APPROVED` or `KILLED`. When a thread is `KILLED`, records a
+   concise institutional lesson in `ic_memory`.
 
 Domain isolation: zero ``neuros`` imports.
 """
@@ -43,6 +45,7 @@ from src.deliberation.ic_models import (
     evaluate_round_consensus,
     parse_investment_memo,
     parse_red_team_reply,
+    resolve_max_rounds,
 )
 from src.desks.registry import DeskRegistry, DeskSpec
 from src.desks.router import DeskRunRecord, ProviderPoolRouter
@@ -362,8 +365,10 @@ class InvestmentCommitteeEngine:
         CouncilStore (SQLite or Postgres) persisting threads, revisions,
         replies, citations, desk_runs, and ic_memory.
     max_rounds:
-        Maximum IC deliberation rounds per thread (default ``3``, bounded to
-        ``1..MAX_VERSION_NUM``).
+        Maximum IC deliberation rounds per thread. When ``None`` (default),
+        reads ``TRADING_COUNCIL_MAX_ROUNDS`` clamped to ``1..MAX_VERSION_NUM``
+        and falls back to ``DEFAULT_MAX_ROUNDS`` (``8``). Explicit values must
+        be integers in ``1..MAX_VERSION_NUM``.
     reject_spoofed_desk_id:
         When ``True``, reject LLM payloads that claim a different ``desk_id``
         instead of overwriting with the authoritative desk ID.
@@ -376,23 +381,14 @@ class InvestmentCommitteeEngine:
         router: ProviderPoolRouter,
         research_toolkit: ResearchToolkit,
         store: CouncilStore,
-        max_rounds: int = DEFAULT_MAX_ROUNDS,
+        max_rounds: int | None = None,
         reject_spoofed_desk_id: bool = False,
     ) -> None:
-        if (
-            isinstance(max_rounds, bool)
-            or not isinstance(max_rounds, int)
-            or max_rounds < 1
-            or max_rounds > MAX_VERSION_NUM
-        ):
-            raise ValueError(
-                f"max_rounds must be an integer between 1 and {MAX_VERSION_NUM}, got {max_rounds!r}"
-            )
         self.desk_registry = desk_registry
         self.router = router
         self.research_toolkit = research_toolkit
         self.store = store
-        self.max_rounds = max_rounds
+        self.max_rounds = resolve_max_rounds(max_rounds)
         self.reject_spoofed_desk_id = bool(reject_spoofed_desk_id)
         self._thread_specialists: dict[str, tuple[str, ...]] = {}
 

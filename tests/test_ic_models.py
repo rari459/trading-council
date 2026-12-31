@@ -9,7 +9,11 @@ from typing import Any
 
 import pytest
 
+from src.deliberation import resolve_max_rounds as pkg_resolve_max_rounds
 from src.deliberation.ic_models import (
+    DEFAULT_MAX_ROUNDS,
+    MAX_VERSION_NUM,
+    MIN_VERSION_NUM,
     InvestmentMemo,
     RedTeamReply,
     RoundEvaluation,
@@ -20,6 +24,7 @@ from src.deliberation.ic_models import (
     parse_investment_memo,
     parse_red_team_reply,
     required_ic_approvals,
+    resolve_max_rounds,
 )
 from src.deliberation.providers import JSONExtractionError
 from src.desks.registry import DeskRegistry
@@ -199,7 +204,7 @@ class TestInvestmentMemoParsingAndValidation:
             parse_investment_memo(
                 json.dumps(_sample_trade_pick_dict()),
                 desk_id="macro_catalyst",
-                version_num=4,
+                version_num=MAX_VERSION_NUM + 1,
             )
 
         with pytest.raises(ValueError, match="symbol"):
@@ -622,18 +627,34 @@ class TestPromptBuildersAndIsolation:
         v3_prompt = build_revision_prompt(desk, v2_memo, [revise_reply], {})
         assert "v3" in v3_prompt
 
-        # v3 cannot be revised further
-        v3_memo = InvestmentMemo.from_dict(
-            _sample_trade_pick_dict(version_num=3, changes_summary="Final v3 revision.")
+        # v9 -> v10 is valid
+        v9_memo = InvestmentMemo.from_dict(
+            _sample_trade_pick_dict(
+                version_num=MAX_VERSION_NUM - 1,
+                changes_summary="Addressed v8 gaps.",
+            )
+        )
+        v10_prompt = build_revision_prompt(desk, v9_memo, [revise_reply], {})
+        assert f"v{MAX_VERSION_NUM}" in v10_prompt
+
+        # MAX_VERSION_NUM cannot be revised further
+        max_memo = InvestmentMemo.from_dict(
+            _sample_trade_pick_dict(
+                version_num=MAX_VERSION_NUM,
+                changes_summary=f"Final v{MAX_VERSION_NUM} revision.",
+            )
         )
         with pytest.raises(ValueError, match="version_num"):
-            build_revision_prompt(desk, v3_memo, [revise_reply], {})
+            build_revision_prompt(desk, max_memo, [revise_reply], {})
 
-        # Raw dict with version_num=3, bool, or out-of-range fails fast
+        # Raw dict with version_num=MAX_VERSION_NUM, bool, or out-of-range fails fast
         with pytest.raises(ValueError, match="version_num"):
             build_revision_prompt(
                 desk,
-                _sample_trade_pick_dict(version_num=3, changes_summary="Final v3."),
+                _sample_trade_pick_dict(
+                    version_num=MAX_VERSION_NUM,
+                    changes_summary=f"Final v{MAX_VERSION_NUM}.",
+                ),
                 [revise_reply],
                 {},
             )
@@ -661,3 +682,82 @@ class TestPromptBuildersAndIsolation:
                     assert not alias.name.startswith("neuros")
             elif isinstance(node, ast.ImportFrom):
                 assert not (node.module or "").startswith("neuros")
+
+
+class TestMaxRoundsAndVersionLimits:
+    def test_constants_and_package_reexport(self) -> None:
+        assert MIN_VERSION_NUM == 1
+        assert MAX_VERSION_NUM == 10
+        assert DEFAULT_MAX_ROUNDS == 8
+        assert pkg_resolve_max_rounds is resolve_max_rounds
+
+    def test_memos_and_revisions_supported_through_v10(self) -> None:
+        registry = DeskRegistry()
+        desk = registry.get("macro_catalyst")
+        revise_reply = RedTeamReply.from_dict(_sample_reply_dict())
+
+        for ver in (4, 8, 9, 10):
+            memo = parse_investment_memo(
+                json.dumps(
+                    _sample_trade_pick_dict(
+                        version_num=ver,
+                        changes_summary=f"Addressed round {ver - 1} peer gaps.",
+                    )
+                ),
+                desk_id="macro_catalyst",
+                version_num=ver,
+            )
+            assert memo.version_num == ver
+            if ver < MAX_VERSION_NUM:
+                prompt = build_revision_prompt(desk, memo, [revise_reply], {})
+                assert f"v{ver + 1}" in prompt
+            else:
+                with pytest.raises(ValueError, match="version_num"):
+                    build_revision_prompt(desk, memo, [revise_reply], {})
+
+        with pytest.raises(ValueError, match="version_num"):
+            InvestmentMemo.from_dict(
+                _sample_trade_pick_dict(
+                    version_num=11,
+                    changes_summary="Beyond max version.",
+                )
+            )
+
+    def test_resolve_max_rounds_env_defaults_and_clamping(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Unset, blank, or non-integer -> DEFAULT_MAX_ROUNDS (8)
+        assert resolve_max_rounds(env={}) == DEFAULT_MAX_ROUNDS
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": ""}) == DEFAULT_MAX_ROUNDS
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "   "}) == DEFAULT_MAX_ROUNDS
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "abc"}) == DEFAULT_MAX_ROUNDS
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "3.5"}) == DEFAULT_MAX_ROUNDS
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "true"}) == DEFAULT_MAX_ROUNDS
+
+        # Valid integer in range
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "5"}) == 5
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": " 1 "}) == 1
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "10"}) == 10
+
+        # Below min -> clamped to 1
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "0"}) == 1
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "-3"}) == 1
+
+        # Above max -> clamped to 10
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "15"}) == 10
+        assert resolve_max_rounds(env={"TRADING_COUNCIL_MAX_ROUNDS": "99"}) == 10
+
+        # Reads os.environ when env is None
+        monkeypatch.setenv("TRADING_COUNCIL_MAX_ROUNDS", "6")
+        assert resolve_max_rounds() == 6
+        monkeypatch.delenv("TRADING_COUNCIL_MAX_ROUNDS", raising=False)
+        assert resolve_max_rounds() == DEFAULT_MAX_ROUNDS
+
+    def test_resolve_max_rounds_explicit_validation(self) -> None:
+        assert resolve_max_rounds(1, env={"TRADING_COUNCIL_MAX_ROUNDS": "9"}) == 1
+        assert resolve_max_rounds(8, env={"TRADING_COUNCIL_MAX_ROUNDS": "2"}) == 8
+        assert resolve_max_rounds(10, env={"TRADING_COUNCIL_MAX_ROUNDS": "2"}) == 10
+
+        for bad in (0, -1, MAX_VERSION_NUM + 1, True, False, "5", 3.5):
+            with pytest.raises(ValueError, match="max_rounds"):
+                resolve_max_rounds(bad)  # type: ignore[arg-type]
